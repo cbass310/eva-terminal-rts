@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EVA Terminal RTS // Tactical Command Uplink</title>
+  </head>
+  <body>
+    <div id="app" class="terminal-shell">
+      <header id="top-bar" class="top-bar"></header>
+
+      <main class="bunker-grid">
+        <!-- Zone 2: Left Tactical Viewport (38%) -->
+        <section class="panel tactical-zone" aria-label="Tactical Viewport">
+          <div class="panel-header">
+            <span class="panel-title">SECTOR RADAR // THEATRE MAP</span>
+            <span class="panel-hint">L-CLICK: SELECT &middot; R-CLICK ADJ: DEPLOY</span>
+          </div>
+          <div id="canvas-wrap" class="canvas-wrap">
+            <canvas id="tactical-canvas"></canvas>
+          </div>
+          <div id="sector-controls" class="sector-controls"></div>
+        </section>
+
+        <!-- Zone 3: Center Comms & Combat Feed (37%) -->
+        <section class="panel comms-zone" aria-label="Comms and Combat Feed">
+          <div class="panel-header">
+            <span class="panel-title">COMMS &amp; COMBAT TELEMETRY</span>
+            <span class="panel-hint">LIVE ENCRYPTED STREAM</span>
+          </div>
+          <div id="critical-alert" class="critical-alert nominal"></div>
+          <div id="comms-feed" class="comms-feed"></div>
+        </section>
+
+        <!-- Zone 4: Right EVA Command Deck (25%) -->
+        <aside class="panel eva-zone" aria-label="EVA Command Deck">
+          <div class="panel-header">
+            <span class="panel-title">EVA COMMAND DECK</span>
+            <span class="panel-hint">L-CLICK: QUEUE &middot; R-CLICK: CANCEL</span>
+          </div>
+          <div class="holo-stage">
+            <div id="holo-container" class="holo-container"></div>
+            <div id="holo-meta" class="holo-meta"></div>
+          </div>
+          <div id="eva-tabs" class="eva-tabs"></div>
+          <div id="eva-cards" class="eva-cards"></div>
+        </aside>
+      </main>
+
+      <div id="outcome-modal" class="outcome-modal hidden"></div>
+      <div class="crt-overlay" aria-hidden="true"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

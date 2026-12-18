@@ -1,0 +1,206 @@
+export type Faction = 'PLAYER' | 'ENEMY' | 'NEUTRAL';
+
+export type CombatFaction = Exclude<Faction, 'NEUTRAL'>;
+
+export type BuildingType = 'POWER_PLANT' | 'BARRACKS' | 'WAR_FACTORY';
+
+export type UnitType = 'INFANTRY' | 'ROCKET_SQUAD' | 'LIGHT_TANK';
+
+export type SupportPowerType = 'AIRSTRIKE';
+
+export type BlueprintId = BuildingType | UnitType | SupportPowerType;
+
+export type SquadStance = 'ENGAGE' | 'HOLD' | 'RETREAT';
+
+export type GameSpeed = 0 | 1 | 2;
+
+export type SectorId = 'SEC-01' | 'SEC-02' | 'SEC-03' | 'SEC-04' | 'SEC-05';
+
+export type EvaTab = 'BUILD' | 'TRAIN' | 'OPS';
+
+export type MatchOutcome = 'ONGOING' | 'VICTORY' | 'DEFEAT';
+
+export interface SectorNode {
+  id: SectorId;
+  name: string;
+  shortLabel: string;
+  owner: Faction;
+  incomePerTick: number;
+  connections: SectorId[];
+  /** Normalized map position in [0, 1] */
+  x: number;
+  /** Normalized map position in [0, 1] */
+  y: number;
+  /** 0..100 capture progress when contested by a single non-owner faction */
+  captureProgress: number;
+  capturingFaction: CombatFaction | null;
+  /** Whether player sensors currently have full intel on this sector */
+  scouted: boolean;
+  /** Whether active combat occurred here on the latest tick */
+  inCombat: boolean;
+  lastCombatTick: number;
+}
+
+export interface Squad {
+  id: string;
+  callsign: string;
+  type: UnitType;
+  owner: CombatFaction;
+  /** Stationed sector, or origin sector while in transit */
+  sectorId: SectorId;
+  /** Non-null while moving between connected nodes */
+  targetSectorId: SectorId | null;
+  /** Ticks elapsed on current hop */
+  transitProgress: number;
+  /** Total ticks required for current hop */
+  transitDuration: number;
+  hp: number;
+  maxHp: number;
+  stance: SquadStance;
+  kills: number;
+}
+
+export interface QueueItem {
+  id: string;
+  category: 'BUILDING' | 'UNIT';
+  itemType: BuildingType | UnitType;
+  totalCost: number;
+  paidCost: number;
+  totalTicks: number;
+  progressTicks: number;
+}
+
+export type VisualEventType =
+  | 'LASER'
+  | 'EXPLOSION'
+  | 'AIRSTRIKE'
+  | 'CAPTURE'
+  | 'BUILD_COMPLETE'
+  | 'UNIT_READY'
+  | 'LOW_POWER_ALERT'
+  | 'DEPLOY';
+
+export interface VisualEvent {
+  id: string;
+  type: VisualEventType;
+  tick: number;
+  sectorId: SectorId;
+  fromSectorId?: SectorId;
+  faction?: Faction;
+  intensity?: number;
+  label?: string;
+}
+
+export type LogSeverity = 'INFO' | 'COMBAT' | 'WARNING' | 'CRITICAL' | 'SUCCESS';
+
+export type LogCategory = 'EVA' | 'COMMS' | 'TAC' | 'OPS';
+
+export interface LogEntry {
+  id: string;
+  tick: number;
+  severity: LogSeverity;
+  category: LogCategory;
+  message: string;
+  sectorId?: SectorId;
+}
+
+export interface CriticalAlert {
+  message: string;
+  sectorId?: SectorId;
+  tick: number;
+  severity: 'WARNING' | 'CRITICAL' | 'SUCCESS';
+}
+
+export interface ActiveBattleTracker {
+  sectorId: SectorId;
+  startTick: number;
+  playerDamageDealt: number;
+  enemyDamageDealt: number;
+  playerLosses: number;
+  enemyLosses: number;
+  ticksActive: number;
+}
+
+export interface EnemyAiState {
+  credits: number;
+  nextWaveTick: number;
+  waveCount: number;
+  nextExpandTick: number;
+  buildCooldown: number;
+  rngState: number;
+}
+
+export interface MatchStats {
+  playerUnitsBuilt: number;
+  playerUnitsLost: number;
+  enemyUnitsDestroyed: number;
+  airstrikesCalled: number;
+  sectorsCaptured: number;
+}
+
+export interface BuildingConfig {
+  id: BuildingType;
+  name: string;
+  shortName: string;
+  cost: number;
+  buildTime: number;
+  powerDelta: number; // +50 for Power Plant, -20 for Barracks, -30 for War Factory
+  description: string;
+}
+
+export interface UnitConfig {
+  id: UnitType;
+  name: string;
+  shortName: string;
+  callsignPrefix: string;
+  cost: number;
+  buildTime: number;
+  maxHp: number;
+  hopTime: number;
+  baseDamage: number;
+  requiresBuilding: BuildingType;
+  description: string;
+  multipliers: Record<UnitType, number>;
+}
+
+export interface SupportPowerConfig {
+  id: SupportPowerType;
+  name: string;
+  shortName: string;
+  cost: number;
+  cooldown: number;
+  damage: number;
+  description: string;
+}
+
+export interface GameState {
+  tickCount: number;
+  speed: GameSpeed;
+  previousSpeed: 1 | 2;
+  outcome: MatchOutcome;
+  credits: number;
+  incomePerTick: number;
+  powerUsed: number;
+  powerCapacity: number;
+  lowPower: boolean;
+  buildings: Record<BuildingType, number>;
+  buildingQueue: QueueItem[];
+  unitQueue: QueueItem[];
+  supportCooldowns: Record<SupportPowerType, number>;
+  targetingPower: SupportPowerType | null;
+  sectors: Record<SectorId, SectorNode>;
+  sectorOrder: SectorId[];
+  squads: Squad[];
+  selectedSectorId: SectorId;
+  hoveredBlueprint: BlueprintId | null;
+  activeTab: EvaTab;
+  visualEvents: VisualEvent[];
+  log: LogEntry[];
+  criticalAlert: CriticalAlert | null;
+  activeBattles: Partial<Record<SectorId, ActiveBattleTracker>>;
+  enemyAi: EnemyAiState;
+  stats: MatchStats;
+  nextId: number;
+  insufficientFundsWarnedTick: number;
+  lowPowerWarned: boolean;
+}
