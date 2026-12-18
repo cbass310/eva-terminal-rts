@@ -2,11 +2,19 @@ export type Faction = 'PLAYER' | 'ENEMY' | 'NEUTRAL';
 
 export type CombatFaction = Exclude<Faction, 'NEUTRAL'>;
 
-export type BuildingType = 'POWER_PLANT' | 'BARRACKS' | 'WAR_FACTORY';
+export type BuildingType =
+  | 'POWER_PLANT'
+  | 'BARRACKS'
+  | 'WAR_FACTORY'
+  | 'GUN_TURRET'
+  | 'LASER_OBELISK'
+  | 'ION_UPLINK';
+
+export type DefenseType = 'GUN_TURRET' | 'LASER_OBELISK';
 
 export type UnitType = 'INFANTRY' | 'ROCKET_SQUAD' | 'LIGHT_TANK';
 
-export type SupportPowerType = 'AIRSTRIKE';
+export type SupportPowerType = 'AIRSTRIKE' | 'ION_CANNON';
 
 export type BlueprintId = BuildingType | UnitType | SupportPowerType;
 
@@ -62,6 +70,16 @@ export interface Squad {
   kills: number;
 }
 
+export interface DefenseEmplacement {
+  id: string;
+  type: DefenseType;
+  owner: CombatFaction;
+  sectorId: SectorId;
+  hp: number;
+  maxHp: number;
+  kills: number;
+}
+
 export interface QueueItem {
   id: string;
   category: 'BUILDING' | 'UNIT';
@@ -70,13 +88,17 @@ export interface QueueItem {
   paidCost: number;
   totalTicks: number;
   progressTicks: number;
+  /** Target friendly sector for defensive emplacements */
+  targetSectorId?: SectorId;
 }
 
 export type VisualEventType =
   | 'LASER'
   | 'COMBAT_HIT'
+  | 'DEFENSE_FIRE'
   | 'EXPLOSION'
   | 'AIRSTRIKE'
+  | 'ION_CANNON'
   | 'SECTOR_CAPTURED'
   | 'BUILD_COMPLETE'
   | 'UNIT_READY'
@@ -91,6 +113,7 @@ export interface VisualEvent {
   fromSectorId?: SectorId;
   faction?: Faction;
   unitType?: UnitType;
+  defenseType?: DefenseType;
   intensity?: number;
   label?: string;
 }
@@ -144,6 +167,7 @@ export interface EnemyAiState {
   waveCount: number;
   nextExpandTick: number;
   buildCooldown: number;
+  obeliskBuilt: boolean;
   rngState: number;
 }
 
@@ -152,6 +176,7 @@ export interface MatchStats {
   playerUnitsLost: number;
   enemyUnitsDestroyed: number;
   airstrikesCalled: number;
+  ionCannonsFired: number;
   sectorsCaptured: number;
 }
 
@@ -161,8 +186,15 @@ export interface BuildingConfig {
   shortName: string;
   cost: number;
   buildTime: number;
-  powerDelta: number; // +50 for Power Plant, -20 for Barracks, -30 for War Factory
+  powerDelta: number;
   description: string;
+  requiresBuilding?: BuildingType;
+  maxCount?: number;
+  isDefense?: boolean;
+  maxHp?: number;
+  baseDamage?: number;
+  multipliers?: Record<UnitType, number>;
+  requiresPowerOnline?: boolean;
 }
 
 export interface UnitConfig {
@@ -188,6 +220,8 @@ export interface SupportPowerConfig {
   cooldown: number;
   damage: number;
   description: string;
+  requiresBuilding?: BuildingType;
+  pausesOnLowPower?: boolean;
 }
 
 export interface DifficultyConfig {
@@ -227,6 +261,7 @@ export interface GameState {
   sectors: Record<SectorId, SectorNode>;
   sectorOrder: SectorId[];
   squads: Squad[];
+  defenses: DefenseEmplacement[];
   selectedSectorId: SectorId;
   hoveredBlueprint: BlueprintId | null;
   activeTab: EvaTab;
@@ -241,4 +276,5 @@ export interface GameState {
   insufficientFundsWarnedTick: number;
   lowPowerWarned: boolean;
   firstContactTriggered: boolean;
+  firstDefenseBuilt: boolean;
 }

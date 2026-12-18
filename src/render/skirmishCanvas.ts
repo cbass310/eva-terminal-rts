@@ -1,5 +1,14 @@
-import { getStationedSquads } from '../sim/engine';
-import type { CombatFaction, GameState, SectorId, Squad, UnitType, VisualEvent } from '../sim/types';
+import { getSectorDefenses, getStationedSquads, isDefenseOffline } from '../sim/engine';
+import type {
+  CombatFaction,
+  DefenseEmplacement,
+  DefenseType,
+  GameState,
+  SectorId,
+  Squad,
+  UnitType,
+  VisualEvent,
+} from '../sim/types';
 
 interface Tracer {
   x1: number;
@@ -30,6 +39,23 @@ interface MuzzleFlash {
   dir: 1 | -1;
   color: string;
   size: number;
+  life: number;
+  maxLife: number;
+}
+
+interface ObeliskBeam {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface IonColumn {
+  x: number;
+  targetY: number;
   life: number;
   maxLife: number;
 }
@@ -87,12 +113,15 @@ export class SkirmishViewportRenderer {
   private tracers: Tracer[] = [];
   private missiles: Missile[] = [];
   private flashes: MuzzleFlash[] = [];
+  private beams: ObeliskBeam[] = [];
+  private ionColumns: IonColumn[] = [];
   private explosions: SkirmishExplosion[] = [];
   private particles: SkirmishParticle[] = [];
   private jets: JetFlyover[] = [];
 
   private shakeTime = 0;
   private shakeMagnitude = 0;
+  private whiteoutAlpha = 0;
   private resizeObserver: ResizeObserver | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -130,11 +159,94 @@ export class SkirmishViewportRenderer {
     this.tracers.length = 0;
     this.missiles.length = 0;
     this.flashes.length = 0;
+    this.beams.length = 0;
+    this.ionColumns.length = 0;
     this.explosions.length = 0;
     this.particles.length = 0;
     this.jets.length = 0;
     this.shakeTime = 0;
     this.shakeMagnitude = 0;
+    this.whiteoutAlpha = 0;
+  }
+
+  private getDefenseSlot(index: number, total: number, owner: CombatFaction): { x: number; y: number } {
+    const x = owner === 'PLAYER' ? this.width * 0.1 : this.width * 0.9;
+    const y = total === 1 ? this.height * 0.54 : index === 0 ? this.height * 0.36 : this.height * 0.72;
+    return { x, y };
+  }
+
+  private spawnDefenseFire(
+    attackerOwner: CombatFaction,
+    defType: DefenseType,
+    state: GameState
+  ): void {
+    const secId = state.selectedSectorId;
+    const defs = getSectorDefenses(state, secId, attackerOwner);
+    const matchingIdx = defs.findIndex((d) => d.type === defType);
+    const idx = matchingIdx >= 0 ? matchingIdx : 0;
+    const from = this.getDefenseSlot(idx, Math.max(1, defs.length), attackerOwner);
+
+    const targetOwner: CombatFaction = attackerOwner === 'PLAYER' ? 'ENEMY' : 'PLAYER';
+    const targets = getStationedSquads(state, secId, targetOwner);
+    const tIdx = Math.floor(Math.random() * Math.max(1, targets.length));
+    const to =
+      targets.length > 0
+        ? this.getSquadSlot(tIdx, targets.length, targetOwner, true)
+        : { x: targetOwner === 'PLAYER' ? this.width * 0.24 : this.width * 0.76, y: this.height * 0.54 };
+
+    const dir: 1 | -1 = attackerOwner === 'PLAYER' ? 1 : -1;
+
+    if (defType === 'GUN_TURRET') {
+      // Rapid twin-barrel autocannon tracers
+      for (let i = 0; i < 4; i += 1) {
+        const barrelY = i % 2 === 0 ? -4 : 4;
+        const tx = to.x + (Math.random() - 0.5) * 14;
+        const ty = to.y + (Math.random() - 0.5) * 18;
+        this.tracers.push({
+          x1: from.x + dir * 14,
+          y1: from.y + barrelY,
+          x2: tx,
+          y2: ty,
+          color: attackerOwner === 'PLAYER' ? '#FFE66D' : '#FF5544',
+          width: 1.9,
+          life: -i * 0.04,
+          maxLife: 0.2,
+        });
+      }
+      this.flashes.push({
+        x: from.x + dir * 14,
+        y: from.y - 3,
+        dir,
+        color: '#FFE66D',
+        size: 8,
+        life: 0,
+        maxLife: 0.12,
+      });
+      this.flashes.push({
+        x: from.x + dir * 14,
+        y: from.y + 3,
+        dir,
+        color: '#FFE66D',
+        size: 8,
+        life: 0,
+        maxLife: 0.12,
+      });
+      return;
+    }
+
+    // LASER_OBELISK thick high-contrast charging beam
+    const tipX = from.x;
+    const tipY = from.y - 16;
+    this.beams.push({
+      x1: tipX,
+      y1: tipY,
+      x2: to.x,
+      y2: to.y,
+      color: attackerOwner === 'PLAYER' ? '#33FF99' : '#FF2244',
+      life: 0,
+      maxLife: 0.44,
+    });
+    this.spawnExplosionBurst(to.x, to.y, 22, attackerOwner === 'PLAYER' ? '#66FFAA' : '#FF3344', 12);
   }
 
   private getSquadSlot(
@@ -354,6 +466,43 @@ export class SkirmishViewportRenderer {
       return;
     }
 
+    if (event.type === 'DEFENSE_FIRE') {
+      const owner: CombatFaction = event.faction === 'ENEMY' ? 'ENEMY' : 'PLAYER';
+      const dType: DefenseType = event.defenseType ?? 'GUN_TURRET';
+      this.spawnDefenseFire(owner, dType, state);
+      return;
+    }
+
+    if (event.type === 'ION_CANNON') {
+      const strikeX = this.width * 0.68;
+      const strikeY = this.height * 0.56;
+      this.ionColumns.push({
+        x: strikeX,
+        targetY: strikeY,
+        life: 0,
+        maxLife: 1.25,
+      });
+      this.whiteoutAlpha = 0.88;
+      this.shakeTime = 0.95;
+      this.shakeMagnitude = 12;
+      this.spawnExplosionBurst(strikeX, strikeY, 64, '#55EEFF', 28);
+      this.spawnExplosionBurst(strikeX, strikeY, 44, '#FFFFFF', 18);
+      // Rising heat-distortion particles
+      for (let i = 0; i < 24; i += 1) {
+        this.particles.push({
+          x: strikeX + (Math.random() - 0.5) * 70,
+          y: strikeY + (Math.random() - 0.5) * 35,
+          vx: (Math.random() - 0.5) * 28,
+          vy: -35 - Math.random() * 65,
+          color: i % 2 === 0 ? '#A8FFFF' : '#FFFFFF',
+          size: 2 + Math.random() * 2.4,
+          life: 0,
+          maxLife: 0.75 + Math.random() * 0.6,
+        });
+      }
+      return;
+    }
+
     if (event.type === 'AIRSTRIKE') {
       // Spawn two Valkyrie-1 jets streaking across the viewport in echelon formation
       this.jets.push(
@@ -394,12 +543,18 @@ export class SkirmishViewportRenderer {
 
     const pSquads = getStationedSquads(state, sec.id, 'PLAYER');
     const eSquads = sec.scouted ? getStationedSquads(state, sec.id, 'ENEMY') : [];
-    const contested = sec.inCombat || (pSquads.length > 0 && eSquads.length > 0);
+    const pDefenses = getSectorDefenses(state, sec.id, 'PLAYER');
+    const eDefenses = sec.scouted ? getSectorDefenses(state, sec.id, 'ENEMY') : [];
+    const contested =
+      sec.inCombat ||
+      ((pSquads.length + pDefenses.length) > 0 &&
+        (eSquads.length + eDefenses.length) > 0 &&
+        (pSquads.length + eSquads.length) > 0);
 
     // Ambient live fire between 1s ticks while contested and running
     if (contested && state.speed > 0) {
       this.ambientFireTimer += dt * state.speed;
-      if (this.ambientFireTimer >= 0.32) {
+      if (this.ambientFireTimer >= 0.34) {
         this.ambientFireTimer = 0;
         if (pSquads.length > 0) {
           const sq = pSquads[Math.floor(Math.random() * pSquads.length)];
@@ -418,7 +573,7 @@ export class SkirmishViewportRenderer {
     // Screen shake transform
     if (this.shakeTime > 0) {
       this.shakeTime = Math.max(0, this.shakeTime - dt);
-      const decay = this.shakeTime / 0.65;
+      const decay = Math.min(1, this.shakeTime / 0.65);
       const sx = (Math.random() - 0.5) * 2 * this.shakeMagnitude * decay;
       const sy = (Math.random() - 0.5) * 2 * this.shakeMagnitude * decay;
       ctx.translate(sx, sy);
@@ -427,8 +582,16 @@ export class SkirmishViewportRenderer {
     // 1. Night-vision thermal satellite backdrop
     this.drawBackdrop(ctx, sec.id, contested, !sec.scouted);
 
-    // 2. Stationary/combat silhouettes
+    // 2. Stationary/combat silhouettes & entrenched flank defenses
     if (sec.scouted) {
+      pDefenses.forEach((def, idx) => {
+        const pos = this.getDefenseSlot(idx, pDefenses.length, 'PLAYER');
+        this.drawDefenseSilhouette(ctx, state, def, pos.x, pos.y);
+      });
+      eDefenses.forEach((def, idx) => {
+        const pos = this.getDefenseSlot(idx, eDefenses.length, 'ENEMY');
+        this.drawDefenseSilhouette(ctx, state, def, pos.x, pos.y);
+      });
       pSquads.forEach((sq, idx) => {
         const pos = this.getSquadSlot(idx, pSquads.length, 'PLAYER', contested);
         this.drawUnitSilhouette(ctx, sq, pos.x, pos.y, contested);
@@ -441,15 +604,127 @@ export class SkirmishViewportRenderer {
       this.drawDegradedOverlay(ctx);
     }
 
-    // 3. 60fps skirmish VFX (tracers, missiles, explosions, jets)
+    // 3. 60fps skirmish VFX (tracers, missiles, obelisk beams, ion columns, explosions, jets)
     this.updateAndDrawVfx(ctx, dt);
 
     // 4. Slow thermal scan sweep bar (peaceful or subtle overlay)
     this.drawScanSweep(ctx, contested);
 
-    // 5. Satellite telemetry HUD overlay
-    this.drawHudOverlay(ctx, state, contested, pSquads.length, eSquads.length);
+    // 5. Ion Cannon white-out flash overlay
+    if (this.whiteoutAlpha > 0) {
+      this.whiteoutAlpha = Math.max(0, this.whiteoutAlpha - dt * 2.1);
+      ctx.save();
+      ctx.fillStyle = `rgba(215, 252, 255, ${this.whiteoutAlpha})`;
+      ctx.fillRect(0, 0, this.width, this.height);
+      ctx.restore();
+    }
 
+    // 6. Satellite telemetry HUD overlay
+    this.drawHudOverlay(
+      ctx,
+      state,
+      contested,
+      pSquads.length,
+      eSquads.length,
+      pDefenses.length + eDefenses.length
+    );
+
+    ctx.restore();
+  }
+
+  private drawDefenseSilhouette(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    def: DefenseEmplacement,
+    x: number,
+    y: number
+  ): void {
+    const isPlayer = def.owner === 'PLAYER';
+    const offline = isDefenseOffline(state, def);
+    const dir = isPlayer ? 1 : -1;
+    const color = offline ? '#FFB000' : isPlayer ? '#33FF66' : '#FF3333';
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = offline ? 3 : 8;
+    ctx.globalAlpha = offline ? 0.55 + 0.25 * Math.sin(this.elapsed * 8) : 1;
+
+    if (def.type === 'GUN_TURRET') {
+      // Octagonal reinforced bunker pillbox + twin barrels
+      ctx.lineWidth = 1.6;
+      ctx.fillStyle = isPlayer ? 'rgba(51, 255, 102, 0.2)' : 'rgba(255, 51, 51, 0.22)';
+      ctx.beginPath();
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+        const px = Math.cos(a) * 11;
+        const py = Math.sin(a) * 11;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner turret dome + twin barrels
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(dir * 3, -3);
+      ctx.lineTo(dir * 16, -3);
+      ctx.moveTo(dir * 3, 3);
+      ctx.lineTo(dir * 16, 3);
+      ctx.stroke();
+    } else {
+      // LASER_OBELISK tall tapered spire + glowing crystal tip
+      ctx.lineWidth = 1.6;
+      ctx.fillStyle = offline
+        ? 'rgba(255, 176, 0, 0.16)'
+        : isPlayer
+          ? 'rgba(51, 255, 102, 0.22)'
+          : 'rgba(255, 51, 51, 0.26)';
+      ctx.beginPath();
+      ctx.moveTo(-9, 12);
+      ctx.lineTo(9, 12);
+      ctx.lineTo(4, -12);
+      ctx.lineTo(-4, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing crystal emitter apex
+      ctx.fillStyle = offline ? '#FFB000' : isPlayer ? '#88FFCC' : '#FF6677';
+      ctx.beginPath();
+      ctx.moveTo(0, -21);
+      ctx.lineTo(4.5, -14);
+      ctx.lineTo(0, -10);
+      ctx.lineTo(-4.5, -14);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // HP micro-bar & label
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+    const hpRatio = Math.max(0, def.hp / def.maxHp);
+    ctx.fillStyle = 'rgba(6, 10, 8, 0.85)';
+    ctx.fillRect(-13, 15, 26, 3);
+    ctx.fillStyle = color;
+    ctx.fillRect(-13, 15, Math.round(26 * hpRatio), 3);
+
+    ctx.fillStyle = offline ? '#FFB000' : 'rgba(215, 240, 222, 0.85)';
+    ctx.font = '8px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      offline ? 'OFFLINE' : def.type === 'LASER_OBELISK' ? 'OBELISK' : 'TURRET',
+      0,
+      26
+    );
     ctx.restore();
   }
 
@@ -786,6 +1061,87 @@ export class SkirmishViewportRenderer {
       ctx.restore();
     }
 
+    // Laser Obelisk high-contrast charging beams
+    for (let i = this.beams.length - 1; i >= 0; i -= 1) {
+      const b = this.beams[i];
+      b.life += dt;
+      if (b.life >= b.maxLife) {
+        this.beams.splice(i, 1);
+        continue;
+      }
+      const t = b.life / b.maxLife;
+      ctx.save();
+      if (t < 0.28) {
+        // Crystal tip charge flare
+        const r = 4 + (t / 0.28) * 9;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.shadowColor = b.color;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(b.x1, b.y1, r, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Searing outer glow + white-hot core beam
+        const fade = Math.max(0, 1 - (t - 0.28) / 0.72);
+        ctx.globalAlpha = fade;
+        ctx.strokeStyle = b.color;
+        ctx.shadowColor = b.color;
+        ctx.shadowBlur = 16;
+        ctx.lineWidth = 6 * fade + 1.5;
+        ctx.beginPath();
+        ctx.moveTo(b.x1, b.y1);
+        ctx.lineTo(b.x2, b.y2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.2 * fade + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(b.x1, b.y1);
+        ctx.lineTo(b.x2, b.y2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Orbital Ion Cannon descending vertical laser column
+    for (let i = this.ionColumns.length - 1; i >= 0; i -= 1) {
+      const col = this.ionColumns[i];
+      col.life += dt;
+      if (col.life >= col.maxLife) {
+        this.ionColumns.splice(i, 1);
+        continue;
+      }
+      const t = col.life / col.maxLife;
+      const descend = Math.min(1, t / 0.16);
+      const bottomY = col.targetY * descend;
+      const fade = t < 0.4 ? 1 : Math.max(0, 1 - (t - 0.4) / 0.6);
+      const beamW = (28 + Math.sin(this.elapsed * 45) * 4) * fade;
+
+      ctx.save();
+      // Outer cyan ionization aura
+      const grad = ctx.createLinearGradient(col.x - beamW * 1.4, 0, col.x + beamW * 1.4, 0);
+      grad.addColorStop(0, 'rgba(85, 238, 255, 0)');
+      grad.addColorStop(0.35, `rgba(85, 238, 255, ${0.48 * fade})`);
+      grad.addColorStop(0.5, `rgba(255, 255, 255, ${0.95 * fade})`);
+      grad.addColorStop(0.65, `rgba(85, 238, 255, ${0.48 * fade})`);
+      grad.addColorStop(1, 'rgba(85, 238, 255, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(col.x - beamW * 1.4, 0, beamW * 2.8, bottomY);
+
+      // Blinding white core shaft
+      ctx.fillStyle = `rgba(255, 255, 255, ${0.95 * fade})`;
+      ctx.fillRect(col.x - beamW * 0.28, 0, beamW * 0.56, bottomY);
+
+      // Ground thermal crater glow
+      if (descend >= 0.95) {
+        ctx.fillStyle = `rgba(140, 250, 255, ${0.65 * fade})`;
+        ctx.beginPath();
+        ctx.ellipse(col.x, col.targetY, beamW * 1.6, beamW * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // Expanding shockwaves
     for (let i = this.explosions.length - 1; i >= 0; i -= 1) {
       const ex = this.explosions[i];
@@ -867,7 +1223,8 @@ export class SkirmishViewportRenderer {
     state: GameState,
     contested: boolean,
     friendlyCount: number,
-    hostileCount: number
+    hostileCount: number,
+    defenseCount: number
   ): void {
     const sec = state.sectors[state.selectedSectorId];
     ctx.save();
@@ -917,7 +1274,7 @@ export class SkirmishViewportRenderer {
     ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, monospace';
     const forceSummary = !sec.scouted
       ? `GARRISON: F:${friendlyCount} | H:???`
-      : `GARRISON: F:${friendlyCount} | H:${hostileCount}`;
+      : `GARRISON: F:${friendlyCount} | H:${hostileCount}${defenseCount > 0 ? ` | DEF:${defenseCount}` : ''}`;
     ctx.fillText(forceSummary, 14, this.height - 11);
 
     ctx.textAlign = 'right';

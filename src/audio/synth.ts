@@ -341,6 +341,121 @@ export class TacticalAudio {
     osc.stop(now + 0.08);
   }
 
+  public playTurretBurst(): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 3; i += 1) {
+      const start = now + i * 0.04;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(620 + (i % 2) * 90, start);
+      osc.frequency.exponentialRampToValueAtTime(190, start + 0.035);
+      gain.gain.setValueAtTime(0.042, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.04);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.045);
+    }
+  }
+
+  public playObeliskBeam(): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // High-voltage capacitor charge whine
+    const charge = ctx.createOscillator();
+    const chargeGain = ctx.createGain();
+    charge.type = 'sine';
+    charge.frequency.setValueAtTime(420, now);
+    charge.frequency.exponentialRampToValueAtTime(2100, now + 0.16);
+    chargeGain.gain.setValueAtTime(0.008, now);
+    chargeGain.gain.linearRampToValueAtTime(0.065, now + 0.15);
+    chargeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    charge.connect(chargeGain);
+    chargeGain.connect(ctx.destination);
+    charge.start(now);
+    charge.stop(now + 0.19);
+
+    // Searing laser discharge snap
+    const snapStart = now + 0.14;
+    const beam = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const beamGain = ctx.createGain();
+    beam.type = 'sawtooth';
+    beam.frequency.setValueAtTime(1650, snapStart);
+    beam.frequency.exponentialRampToValueAtTime(140, snapStart + 0.22);
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1200, snapStart);
+    filter.Q.setValueAtTime(1.8, snapStart);
+    beamGain.gain.setValueAtTime(0.11, snapStart);
+    beamGain.gain.exponentialRampToValueAtTime(0.001, snapStart + 0.24);
+    beam.connect(filter);
+    filter.connect(beamGain);
+    beamGain.connect(ctx.destination);
+    beam.start(snapStart);
+    beam.stop(snapStart + 0.25);
+  }
+
+  public playIonCannon(): void {
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    // Deep orbital harmonic hum building up
+    const hum = ctx.createOscillator();
+    const humFilter = ctx.createBiquadFilter();
+    const humGain = ctx.createGain();
+    hum.type = 'sawtooth';
+    hum.frequency.setValueAtTime(62, now);
+    hum.frequency.exponentialRampToValueAtTime(138, now + 0.32);
+    hum.frequency.exponentialRampToValueAtTime(34, now + 1.15);
+    humFilter.type = 'lowpass';
+    humFilter.frequency.setValueAtTime(420, now);
+    humFilter.frequency.exponentialRampToValueAtTime(1400, now + 0.3);
+    humFilter.frequency.exponentialRampToValueAtTime(120, now + 1.15);
+    humGain.gain.setValueAtTime(0.01, now);
+    humGain.gain.linearRampToValueAtTime(0.15, now + 0.28);
+    humGain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+    hum.connect(humFilter);
+    humFilter.connect(humGain);
+    humGain.connect(ctx.destination);
+    hum.start(now);
+    hum.stop(now + 1.25);
+
+    // Bass-drop detonation + plasma roar
+    const dropStart = now + 0.24;
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(150, dropStart);
+    sub.frequency.exponentialRampToValueAtTime(24, dropStart + 0.85);
+    subGain.gain.setValueAtTime(0.24, dropStart);
+    subGain.gain.exponentialRampToValueAtTime(0.001, dropStart + 0.9);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(dropStart);
+    sub.stop(dropStart + 0.92);
+
+    const roar = ctx.createBufferSource();
+    roar.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2400, dropStart);
+    lp.frequency.exponentialRampToValueAtTime(180, dropStart + 0.95);
+    const roarGain = ctx.createGain();
+    roarGain.gain.setValueAtTime(0.18, dropStart);
+    roarGain.gain.exponentialRampToValueAtTime(0.001, dropStart + 1.0);
+    roar.connect(lp);
+    lp.connect(roarGain);
+    roarGain.connect(ctx.destination);
+    roar.start(dropStart);
+    roar.stop(dropStart + 1.05);
+  }
+
   public handleVisualEvent(event: VisualEvent): void {
     switch (event.type) {
       case 'LASER':
@@ -351,8 +466,18 @@ export class TacticalAudio {
           this.playExplosion(0.65);
         }
         break;
+      case 'DEFENSE_FIRE':
+        if (event.defenseType === 'LASER_OBELISK') {
+          this.playObeliskBeam();
+        } else {
+          this.playTurretBurst();
+        }
+        break;
       case 'AIRSTRIKE':
         this.playAirstrike();
+        break;
+      case 'ION_CANNON':
+        this.playIonCannon();
         break;
       case 'EXPLOSION':
         this.playExplosion(event.intensity ?? 1);

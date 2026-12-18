@@ -6,6 +6,7 @@ import {
   DIFFICULTIES,
   ENEMY_HQ_SECTOR,
   INITIAL_SECTORS,
+  MAX_DEFENSES_PER_SECTOR,
   MAX_LOG_ENTRIES,
   PLAYER_HQ_SECTOR,
   SECTOR_ORDER,
@@ -19,6 +20,8 @@ import type {
   BlueprintId,
   BuildingType,
   CombatFaction,
+  DefenseEmplacement,
+  DefenseType,
   Difficulty,
   EvaTab,
   GameSpeed,
@@ -149,7 +152,91 @@ function createSquad(
   };
 }
 
+function createDefense(
+  state: GameState,
+  type: DefenseType,
+  owner: CombatFaction,
+  sectorId: SectorId
+): DefenseEmplacement {
+  const cfg = BUILDINGS[type];
+  const maxHp = cfg.maxHp ?? 220;
+  return {
+    id: allocId(state, 'def'),
+    type,
+    owner,
+    sectorId,
+    hp: maxHp,
+    maxHp,
+    kills: 0,
+  };
+}
+
+export function getSectorDefenses(
+  state: GameState,
+  sectorId: SectorId,
+  owner?: CombatFaction
+): DefenseEmplacement[] {
+  return state.defenses.filter(
+    (d) => d.sectorId === sectorId && (owner === undefined || d.owner === owner)
+  );
+}
+
+export function isDefenseOffline(state: GameState, def: DefenseEmplacement): boolean {
+  const cfg = BUILDINGS[def.type];
+  return def.owner === 'PLAYER' && Boolean(cfg.requiresPowerOnline) && state.lowPower;
+}
+
+export function getQueuedDefenseCount(state: GameState, sectorId: SectorId): number {
+  return state.buildingQueue.filter(
+    (q) =>
+      q.category === 'BUILDING' &&
+      BUILDINGS[q.itemType as BuildingType].isDefense &&
+      q.targetSectorId === sectorId
+  ).length;
+}
+
+export function isSupportPowerUnlocked(state: GameState, power: SupportPowerType): boolean {
+  const req = SUPPORT_POWERS[power].requiresBuilding;
+  return !req || state.buildings[req] > 0;
+}
+
+export function canQueueBuilding(
+  state: GameState,
+  type: BuildingType
+): { ok: boolean; reason?: string } {
+  const cfg = BUILDINGS[type];
+  if (cfg.requiresBuilding && state.buildings[cfg.requiresBuilding] <= 0) {
+    return { ok: false, reason: `BUILD ${BUILDINGS[cfg.requiresBuilding].shortName}` };
+  }
+  if (cfg.maxCount !== undefined) {
+    const queued = state.buildingQueue.filter((q) => q.itemType === type).length;
+    if (state.buildings[type] + queued >= cfg.maxCount) {
+      return { ok: false, reason: `MAX ${cfg.maxCount} ONLINE` };
+    }
+  }
+  if (cfg.isDefense) {
+    const sec = state.sectors[state.selectedSectorId];
+    if (sec.owner !== 'PLAYER') {
+      return { ok: false, reason: 'SELECT FRIENDLY SECTOR' };
+    }
+    const existing = getSectorDefenses(state, sec.id, 'PLAYER').length;
+    const queuedHere = getQueuedDefenseCount(state, sec.id);
+    if (existing + queuedHere >= MAX_DEFENSES_PER_SECTOR) {
+      return { ok: false, reason: `${sec.id} FULL (${MAX_DEFENSES_PER_SECTOR}/${MAX_DEFENSES_PER_SECTOR})` };
+    }
+  }
+  return { ok: true };
+}
+
 export function recalculatePowerAndEconomy(state: GameState): void {
+  // Sync defense building counts from live player emplacements
+  state.buildings.GUN_TURRET = state.defenses.filter(
+    (d) => d.owner === 'PLAYER' && d.type === 'GUN_TURRET'
+  ).length;
+  state.buildings.LASER_OBELISK = state.defenses.filter(
+    (d) => d.owner === 'PLAYER' && d.type === 'LASER_OBELISK'
+  ).length;
+
   let capacity = 0;
   let used = 0;
   for (const key of Object.keys(BUILDINGS) as BuildingType[]) {
@@ -166,6 +253,8 @@ export function recalculatePowerAndEconomy(state: GameState): void {
   const wasLowPower = state.lowPower;
   state.lowPower = used > capacity;
 
+  const hasObelisk = state.buildings.LASER_OBELISK > 0;
+
   if (state.lowPower && !wasLowPower) {
     state.lowPowerWarned = true;
     emitVisualEvent(state, 'LOW_POWER_ALERT', PLAYER_HQ_SECTOR, { faction: 'PLAYER' });
@@ -173,11 +262,11 @@ export function recalculatePowerAndEconomy(state: GameState): void {
       state,
       'EVA',
       'CRITICAL',
-      `LOW POWER (${used}/${capacity} MW) — PRODUCTION SPEED HALVED & RADAR INTEL DEGRADED.`,
+      `LOW POWER (${used}/${capacity} MW) — PRODUCTION HALVED, RADAR DEGRADED${hasObelisk ? ', LASER OBELISKS OFFLINE' : ''}.`,
       PLAYER_HQ_SECTOR
     );
     state.criticalAlert = {
-      message: `LOW POWER (${used}/${capacity} MW) — BUILD POWER PLANT IMMEDIATELY`,
+      message: `LOW POWER (${used}/${capacity} MW)${hasObelisk ? ' — OBELISKS OFFLINE' : ''} — BUILD POWER PLANT`,
       sectorId: PLAYER_HQ_SECTOR,
       tick: state.tickCount,
       severity: 'CRITICAL',
@@ -186,8 +275,10 @@ export function recalculatePowerAndEconomy(state: GameState): void {
       state,
       'EVA',
       'EVA-SYS',
-      'GRID OVERLOAD ALERT',
-      'Power capacity exceeded. Construction speed halved and satellite radar degraded. Build a Power Plant immediately.',
+      hasObelisk ? 'OBELISK POWER LOSS' : 'GRID OVERLOAD ALERT',
+      hasObelisk
+        ? 'Grid overload! All Laser Obelisks are OFFLINE and orbital charging is paused. Build a Power Plant immediately.'
+        : 'Power capacity exceeded. Construction speed halved and satellite radar degraded. Build a Power Plant immediately.',
       { urgent: true }
     );
   } else if (!state.lowPower && wasLowPower) {
@@ -196,7 +287,7 @@ export function recalculatePowerAndEconomy(state: GameState): void {
       state,
       'EVA',
       'SUCCESS',
-      `POWER GRID STABILIZED (${used}/${capacity} MW) — FULL RADAR & PRODUCTION RESTORED.`,
+      `POWER GRID STABILIZED (${used}/${capacity} MW) — FULL RADAR${hasObelisk ? ', OBELISKS' : ''} & PRODUCTION RESTORED.`,
       PLAYER_HQ_SECTOR
     );
     if (state.criticalAlert?.message.startsWith('LOW POWER')) {
@@ -267,16 +358,21 @@ export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY):
       POWER_PLANT: 1,
       BARRACKS: 0,
       WAR_FACTORY: 0,
+      GUN_TURRET: 0,
+      LASER_OBELISK: 0,
+      ION_UPLINK: 0,
     },
     buildingQueue: [],
     unitQueue: [],
     supportCooldowns: {
       AIRSTRIKE: 0,
+      ION_CANNON: 0,
     },
     targetingPower: null,
     sectors,
     sectorOrder: [...SECTOR_ORDER],
     squads: [],
+    defenses: [],
     selectedSectorId: PLAYER_HQ_SECTOR,
     hoveredBlueprint: 'POWER_PLANT',
     activeTab: 'BUILD',
@@ -295,6 +391,7 @@ export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY):
       waveCount: 0,
       nextExpandTick: diffCfg.expandGraceTick,
       buildCooldown: Math.max(12, diffCfg.buildCooldownBonus + 4),
+      obeliskBuilt: false,
       rngState: 0x5f3759df,
     },
     stats: {
@@ -302,12 +399,14 @@ export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY):
       playerUnitsLost: 0,
       enemyUnitsDestroyed: 0,
       airstrikesCalled: 0,
+      ionCannonsFired: 0,
       sectorsCaptured: 0,
     },
     nextId: 0,
     insufficientFundsWarnedTick: -99,
     lowPowerWarned: false,
     firstContactTriggered: false,
+    firstDefenseBuilt: false,
   };
 
   // Starting forces: Player 2 Infantry at SEC-01; Enemy 1 Infantry + 1 Rocket Squad at SEC-05
@@ -315,6 +414,11 @@ export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY):
   state.squads.push(createSquad(state, 'INFANTRY', 'PLAYER', PLAYER_HQ_SECTOR));
   state.squads.push(createSquad(state, 'INFANTRY', 'ENEMY', ENEMY_HQ_SECTOR));
   state.squads.push(createSquad(state, 'ROCKET_SQUAD', 'ENEMY', ENEMY_HQ_SECTOR));
+
+  // On COMMANDER and BRUTAL, Enemy HQ begins fortified with 1 Gun Turret
+  if (difficulty === 'COMMANDER' || difficulty === 'BRUTAL') {
+    state.defenses.push(createDefense(state, 'GUN_TURRET', 'ENEMY', ENEMY_HQ_SECTOR));
+  }
 
   recalculatePowerAndEconomy(state);
   updateScouting(state);
@@ -359,6 +463,17 @@ export function setDifficulty(state: GameState, difficulty: Difficulty): void {
     state.enemyAi.nextExpandTick = diffCfg.expandGraceTick;
     state.enemyAi.nextWaveTick = diffCfg.pushGraceTick;
     state.enemyAi.buildCooldown = Math.max(12, diffCfg.buildCooldownBonus + 4);
+    // Sync Enemy HQ starting Gun Turret at tick 0
+    const hasHqTurret = state.defenses.some(
+      (d) => d.owner === 'ENEMY' && d.sectorId === ENEMY_HQ_SECTOR && d.type === 'GUN_TURRET'
+    );
+    if ((difficulty === 'COMMANDER' || difficulty === 'BRUTAL') && !hasHqTurret) {
+      state.defenses.push(createDefense(state, 'GUN_TURRET', 'ENEMY', ENEMY_HQ_SECTOR));
+    } else if (difficulty === 'RECRUIT' && hasHqTurret) {
+      state.defenses = state.defenses.filter(
+        (d) => !(d.owner === 'ENEMY' && d.sectorId === ENEMY_HQ_SECTOR && d.type === 'GUN_TURRET')
+      );
+    }
   } else {
     state.enemyAi.nextExpandTick = Math.max(
       diffCfg.expandGraceTick,
@@ -460,7 +575,19 @@ export function getShortestNextHop(
 
 export function queueBuilding(state: GameState, type: BuildingType): boolean {
   if (state.outcome !== 'ONGOING') return false;
+  const check = canQueueBuilding(state, type);
+  if (!check.ok) {
+    pushLog(
+      state,
+      'EVA',
+      'WARNING',
+      `CANNOT BUILD ${BUILDINGS[type].name.toUpperCase()} — ${check.reason ?? 'UNAVAILABLE'}.`
+    );
+    return false;
+  }
+
   const cfg = BUILDINGS[type];
+  const targetSectorId = cfg.isDefense ? state.selectedSectorId : undefined;
   const item: QueueItem = {
     id: allocId(state, 'bq'),
     category: 'BUILDING',
@@ -469,9 +596,16 @@ export function queueBuilding(state: GameState, type: BuildingType): boolean {
     paidCost: 0,
     totalTicks: cfg.buildTime,
     progressTicks: 0,
+    targetSectorId,
   };
   state.buildingQueue.push(item);
-  pushLog(state, 'EVA', 'INFO', `QUEUED CONSTRUCTION: ${cfg.name.toUpperCase()} ($${cfg.cost}, ${cfg.buildTime}s).`, PLAYER_HQ_SECTOR);
+  pushLog(
+    state,
+    'EVA',
+    'INFO',
+    `QUEUED CONSTRUCTION: ${cfg.name.toUpperCase()}${targetSectorId ? ` AT ${targetSectorId}` : ''} ($${cfg.cost}, ${cfg.buildTime}s).`,
+    targetSectorId ?? PLAYER_HQ_SECTOR
+  );
   return true;
 }
 
@@ -614,6 +748,12 @@ export function deploySquads(
 export function beginTargetingPower(state: GameState, power: SupportPowerType): boolean {
   if (state.outcome !== 'ONGOING') return false;
   const cfg = SUPPORT_POWERS[power];
+  if (!isSupportPowerUnlocked(state, power)) {
+    state.targetingPower = null;
+    const reqName = cfg.requiresBuilding ? BUILDINGS[cfg.requiresBuilding].name.toUpperCase() : 'TECH';
+    pushLog(state, 'OPS', 'WARNING', `${cfg.shortName} LOCKED — REQUIRES ${reqName}.`);
+    return false;
+  }
   if (state.supportCooldowns[power] > 0) {
     state.targetingPower = null;
     pushLog(
@@ -653,6 +793,10 @@ export function triggerSupportPower(
 
   if (state.outcome !== 'ONGOING') return false;
   const cfg = SUPPORT_POWERS[power];
+  if (!isSupportPowerUnlocked(state, power)) {
+    pushLog(state, 'OPS', 'WARNING', `${cfg.shortName} LOCKED.`);
+    return false;
+  }
   if (state.supportCooldowns[power] > 0) {
     pushLog(state, 'OPS', 'WARNING', `${cfg.shortName} RECHARGING (${state.supportCooldowns[power]}s).`);
     return false;
@@ -664,31 +808,54 @@ export function triggerSupportPower(
 
   state.credits -= cfg.cost;
   state.supportCooldowns[power] = cfg.cooldown;
-  state.stats.airstrikesCalled += 1;
 
-  emitVisualEvent(state, 'AIRSTRIKE', targetSectorId, {
-    faction: 'PLAYER',
-    intensity: 1.4,
-    label: 'AIRSTRIKE',
-  });
-  emitVisualEvent(state, 'EXPLOSION', targetSectorId, {
-    faction: 'PLAYER',
-    intensity: 1.6,
-  });
-  emitTransmission(
-    state,
-    'PILOT',
-    'VALKYRIE-1',
-    'AIR SUPPORT INBOUND',
-    `Valkyrie-1 on approach to ${targetSectorId}. Clearing target grid.`,
-    { urgent: true }
-  );
+  const isIon = power === 'ION_CANNON';
+  if (isIon) {
+    state.stats.ionCannonsFired += 1;
+    emitVisualEvent(state, 'ION_CANNON', targetSectorId, {
+      faction: 'PLAYER',
+      intensity: 2.0,
+      label: 'ION CANNON',
+    });
+    emitVisualEvent(state, 'EXPLOSION', targetSectorId, {
+      faction: 'PLAYER',
+      intensity: 2.0,
+    });
+    emitTransmission(
+      state,
+      'EVA',
+      'EVA-SYS',
+      'ORBITAL STRIKE CONFIRMED',
+      `Ion Cannon firing on ${targetSectorId}. Massive thermal signature detected across target grid.`,
+      { urgent: true }
+    );
+  } else {
+    state.stats.airstrikesCalled += 1;
+    emitVisualEvent(state, 'AIRSTRIKE', targetSectorId, {
+      faction: 'PLAYER',
+      intensity: 1.4,
+      label: 'AIRSTRIKE',
+    });
+    emitVisualEvent(state, 'EXPLOSION', targetSectorId, {
+      faction: 'PLAYER',
+      intensity: 1.6,
+    });
+    emitTransmission(
+      state,
+      'PILOT',
+      'VALKYRIE-1',
+      'AIR SUPPORT INBOUND',
+      `Valkyrie-1 on approach to ${targetSectorId}. Clearing target grid.`,
+      { urgent: true }
+    );
+  }
 
   const hostiles = state.squads.filter(
     (s) => s.owner === 'ENEMY' && s.sectorId === targetSectorId && s.targetSectorId === null
   );
 
   let destroyed = 0;
+  let defensesDestroyed = 0;
   let totalDamage = 0;
   const survivors: Squad[] = [];
 
@@ -702,7 +869,8 @@ export function triggerSupportPower(
         state.stats.enemyUnitsDestroyed += 1;
         emitVisualEvent(state, 'EXPLOSION', targetSectorId, {
           faction: 'ENEMY',
-          intensity: 1.0,
+          unitType: sq.type,
+          intensity: isIon ? 1.5 : 1.0,
         });
       } else {
         survivors.push(sq);
@@ -713,21 +881,47 @@ export function triggerSupportPower(
   }
   state.squads = survivors;
 
+  // Ion Cannon also obliterates enemy defenses in the target sector
+  if (isIon) {
+    const survivingDefs: DefenseEmplacement[] = [];
+    for (const def of state.defenses) {
+      if (def.owner === 'ENEMY' && def.sectorId === targetSectorId) {
+        const dmg = Math.min(def.hp, cfg.damage);
+        def.hp -= cfg.damage;
+        totalDamage += Math.round(dmg);
+        if (def.hp <= 0) {
+          defensesDestroyed += 1;
+          emitVisualEvent(state, 'EXPLOSION', targetSectorId, {
+            faction: 'ENEMY',
+            intensity: 1.5,
+          });
+        } else {
+          survivingDefs.push(def);
+        }
+      } else {
+        survivingDefs.push(def);
+      }
+    }
+    state.defenses = survivingDefs;
+  }
+
   const secName = `${targetSectorId} (${state.sectors[targetSectorId].shortLabel})`;
-  if (hostiles.length === 0) {
+  const hitCount = hostiles.length + defensesDestroyed;
+  if (hitCount === 0) {
     pushLog(
       state,
       'OPS',
       'WARNING',
-      `AIRSTRIKE IMPACT AT ${secName}: ORDNANCE EXPENDED — NO STATIONED HOSTILES DETECTED.`,
+      `${cfg.shortName} IMPACT AT ${secName}: ORDNANCE EXPENDED — NO STATIONED HOSTILES DETECTED.`,
       targetSectorId
     );
   } else {
+    const defNote = defensesDestroyed > 0 ? `, ${defensesDestroyed} DEFENSE(S) VAPORIZED` : '';
     pushLog(
       state,
       'OPS',
       'SUCCESS',
-      `AIRSTRIKE ON ${secName}: ${totalDamage} DMG ACROSS ${hostiles.length} HOSTILE(S) — ${destroyed} DESTROYED.`,
+      `${cfg.shortName} ON ${secName}: ${totalDamage} DMG — ${destroyed} SQUAD(S) DESTROYED${defNote}.`,
       targetSectorId
     );
   }
@@ -778,19 +972,68 @@ function advanceQueue(state: GameState, queue: QueueItem[]): void {
     queue.shift();
     if (item.category === 'BUILDING') {
       const bType = item.itemType as BuildingType;
-      state.buildings[bType] += 1;
-      recalculatePowerAndEconomy(state);
-      emitVisualEvent(state, 'BUILD_COMPLETE', PLAYER_HQ_SECTOR, {
-        faction: 'PLAYER',
-        label: BUILDINGS[bType].shortName,
-      });
-      pushLog(
-        state,
-        'EVA',
-        'SUCCESS',
-        `CONSTRUCTION COMPLETE: ${BUILDINGS[bType].name.toUpperCase()} ONLINE.`,
-        PLAYER_HQ_SECTOR
-      );
+      const cfg = BUILDINGS[bType];
+
+      if (cfg.isDefense) {
+        const destId = item.targetSectorId ?? PLAYER_HQ_SECTOR;
+        const destSec = state.sectors[destId];
+        const existingHere = getSectorDefenses(state, destId, 'PLAYER').length;
+        if (destSec.owner !== 'PLAYER' || existingHere >= MAX_DEFENSES_PER_SECTOR) {
+          const refund = Math.round(item.paidCost);
+          state.credits += refund;
+          pushLog(
+            state,
+            'EVA',
+            'WARNING',
+            `DEPLOYMENT ABORTED: ${cfg.name.toUpperCase()} AT ${destId} UNAVAILABLE — REFUNDED $${refund}.`,
+            destId
+          );
+          return;
+        }
+
+        state.defenses.push(createDefense(state, bType as DefenseType, 'PLAYER', destId));
+        recalculatePowerAndEconomy(state);
+        emitVisualEvent(state, 'BUILD_COMPLETE', destId, {
+          faction: 'PLAYER',
+          label: cfg.shortName,
+        });
+        pushLog(
+          state,
+          'EVA',
+          'SUCCESS',
+          `DEFENSE ONLINE: ${cfg.name.toUpperCase()} DEPLOYED AT ${destId} (${destSec.shortLabel}).`,
+          destId
+        );
+        if (!state.firstDefenseBuilt) {
+          state.firstDefenseBuilt = true;
+          emitTransmission(
+            state,
+            'FRIENDLY',
+            'CMD-ACTUAL',
+            'FORTIFICATION ONLINE',
+            `Perimeter ${cfg.name} online at ${destId}. Hostile advances through that corridor will meet heavy fire.`
+          );
+        }
+      } else {
+        state.buildings[bType] += 1;
+        if (bType === 'ION_UPLINK') {
+          state.supportCooldowns.ION_CANNON = SUPPORT_POWERS.ION_CANNON.cooldown;
+        }
+        recalculatePowerAndEconomy(state);
+        emitVisualEvent(state, 'BUILD_COMPLETE', PLAYER_HQ_SECTOR, {
+          faction: 'PLAYER',
+          label: cfg.shortName,
+        });
+        pushLog(
+          state,
+          'EVA',
+          'SUCCESS',
+          bType === 'ION_UPLINK'
+            ? `ION UPLINK ONLINE — ORBITAL ION CANNON CHARGING (${SUPPORT_POWERS.ION_CANNON.cooldown}s).`
+            : `CONSTRUCTION COMPLETE: ${cfg.name.toUpperCase()} ONLINE.`,
+          PLAYER_HQ_SECTOR
+        );
+      }
     } else {
       const uType = item.itemType as UnitType;
       const newSquad = createSquad(state, uType, 'PLAYER', PLAYER_HQ_SECTOR);
@@ -882,15 +1125,38 @@ function chooseCombatTarget(attacker: Squad, defenders: Squad[]): Squad {
   return best;
 }
 
+function chooseDefenseTarget(def: DefenseEmplacement, enemies: Squad[]): Squad {
+  const mults = BUILDINGS[def.type].multipliers;
+  let best = enemies[0];
+  let bestScore = -Infinity;
+  for (const enemy of enemies) {
+    const mult = mults ? mults[enemy.type] : 1.0;
+    const lowHpBonus = (1 - enemy.hp / enemy.maxHp) * 0.35;
+    const score = mult + lowHpBonus;
+    if (score > bestScore) {
+      bestScore = score;
+      best = enemy;
+    }
+  }
+  return best;
+}
+
 function resolveCombat(state: GameState): void {
-  const deadIds = new Set<string>();
+  const deadSquadIds = new Set<string>();
+  const deadDefenseIds = new Set<string>();
 
   for (const sectorId of state.sectorOrder) {
     const sector = state.sectors[sectorId];
     const playerSquads = getStationedSquads(state, sectorId, 'PLAYER');
     const enemySquads = getStationedSquads(state, sectorId, 'ENEMY');
+    const playerDefenses = getSectorDefenses(state, sectorId, 'PLAYER');
+    const enemyDefenses = getSectorDefenses(state, sectorId, 'ENEMY');
 
-    if (playerSquads.length > 0 && enemySquads.length > 0) {
+    const playerPresent = playerSquads.length > 0 || playerDefenses.length > 0;
+    const enemyPresent = enemySquads.length > 0 || enemyDefenses.length > 0;
+    const hasActiveSquads = playerSquads.length > 0 || enemySquads.length > 0;
+
+    if (playerPresent && enemyPresent && hasActiveSquads) {
       sector.inCombat = true;
       sector.lastCombatTick = state.tickCount;
 
@@ -910,7 +1176,7 @@ function resolveCombat(state: GameState): void {
           state,
           'TAC',
           'COMBAT',
-          `ENGAGEMENT INITIATED AT ${sectorId} (${sector.shortLabel}): ${playerSquads.length} FRIENDLY VS ${enemySquads.length} HOSTILE.`,
+          `ENGAGEMENT INITIATED AT ${sectorId} (${sector.shortLabel}): ${playerSquads.length}F/${playerDefenses.length}D VS ${enemySquads.length}H/${enemyDefenses.length}D.`,
           sectorId
         );
         if (!state.firstContactTriggered) {
@@ -935,36 +1201,83 @@ function resolveCombat(state: GameState): void {
       }
       battle.ticksActive += 1;
 
-      const damageMap = new Map<string, { dmg: number; lastAttacker: Squad }>();
+      const squadDamageMap = new Map<string, { dmg: number; lastAttacker?: Squad; lastDefense?: DefenseEmplacement }>();
+      const defenseDamageMap = new Map<string, { dmg: number; lastAttacker: Squad }>();
 
-      const queueAttack = (attacker: Squad, defenders: Squad[]) => {
-        const target = chooseCombatTarget(attacker, defenders);
+      const queueSquadAttack = (
+        attacker: Squad,
+        enemySq: Squad[],
+        enemyDef: DefenseEmplacement[]
+      ) => {
         const atkCfg = UNITS[attacker.type];
-        const rpsMult = atkCfg.multipliers[target.type];
         const atkStance = STANCE_MODIFIERS[attacker.stance].attackMult;
+
+        if (enemySq.length > 0) {
+          const target = chooseCombatTarget(attacker, enemySq);
+          const rpsMult = atkCfg.multipliers[target.type];
+          const defStance = STANCE_MODIFIERS[target.stance].damageTakenMult;
+          const rawDamage = atkCfg.baseDamage * rpsMult * atkStance * defStance;
+          const prev = squadDamageMap.get(target.id);
+          squadDamageMap.set(target.id, {
+            dmg: (prev ? prev.dmg : 0) + rawDamage,
+            lastAttacker: attacker,
+          });
+          emitVisualEvent(state, 'COMBAT_HIT', sectorId, {
+            faction: attacker.owner,
+            unitType: attacker.type,
+            intensity: Math.max(0.7, rpsMult),
+          });
+        } else if (enemyDef.length > 0) {
+          // Focus fire on surviving fortifications once defending squads fall
+          const targetDef = enemyDef.reduce((a, b) => (a.hp <= b.hp ? a : b));
+          const siegeMult =
+            attacker.type === 'LIGHT_TANK' ? 1.3 : attacker.type === 'ROCKET_SQUAD' ? 1.15 : 0.7;
+          const rawDamage = atkCfg.baseDamage * siegeMult * atkStance;
+          const prev = defenseDamageMap.get(targetDef.id);
+          defenseDamageMap.set(targetDef.id, {
+            dmg: (prev ? prev.dmg : 0) + rawDamage,
+            lastAttacker: attacker,
+          });
+          emitVisualEvent(state, 'COMBAT_HIT', sectorId, {
+            faction: attacker.owner,
+            unitType: attacker.type,
+            intensity: siegeMult,
+          });
+        }
+      };
+
+      const queueDefenseAttack = (def: DefenseEmplacement, enemySq: Squad[]) => {
+        if (enemySq.length === 0) return;
+        if (isDefenseOffline(state, def)) return;
+        const cfg = BUILDINGS[def.type];
+        const target = chooseDefenseTarget(def, enemySq);
+        const rpsMult = cfg.multipliers ? cfg.multipliers[target.type] : 1.0;
         const defStance = STANCE_MODIFIERS[target.stance].damageTakenMult;
-        const rawDamage = atkCfg.baseDamage * rpsMult * atkStance * defStance;
-        const prev = damageMap.get(target.id);
-        damageMap.set(target.id, {
+        const rawDamage = (cfg.baseDamage ?? 28) * rpsMult * defStance;
+        const prev = squadDamageMap.get(target.id);
+        squadDamageMap.set(target.id, {
           dmg: (prev ? prev.dmg : 0) + rawDamage,
-          lastAttacker: attacker,
+          lastDefense: def,
+          lastAttacker: prev?.lastAttacker,
         });
-        emitVisualEvent(state, 'COMBAT_HIT', sectorId, {
-          faction: attacker.owner,
-          unitType: attacker.type,
-          intensity: Math.max(0.7, rpsMult),
+        emitVisualEvent(state, 'DEFENSE_FIRE', sectorId, {
+          faction: def.owner,
+          defenseType: def.type,
+          intensity: def.type === 'LASER_OBELISK' ? 1.5 : 1.0,
         });
       };
 
-      for (const p of playerSquads) queueAttack(p, enemySquads);
-      for (const e of enemySquads) queueAttack(e, playerSquads);
+      for (const p of playerSquads) queueSquadAttack(p, enemySquads, enemyDefenses);
+      for (const e of enemySquads) queueSquadAttack(e, playerSquads, playerDefenses);
+      for (const pd of playerDefenses) queueDefenseAttack(pd, enemySquads);
+      for (const ed of enemyDefenses) queueDefenseAttack(ed, playerSquads);
 
       emitVisualEvent(state, 'LASER', sectorId, {
-        intensity: Math.min(2, (playerSquads.length + enemySquads.length) * 0.4),
+        intensity: Math.min(2, (playerSquads.length + enemySquads.length + playerDefenses.length + enemyDefenses.length) * 0.35),
       });
 
       for (const sq of [...playerSquads, ...enemySquads]) {
-        const hit = damageMap.get(sq.id);
+        const hit = squadDamageMap.get(sq.id);
         if (!hit) continue;
         const applied = Math.min(sq.hp, hit.dmg);
         sq.hp -= hit.dmg;
@@ -974,8 +1287,9 @@ function resolveCombat(state: GameState): void {
           battle.enemyDamageDealt += Math.round(applied);
         }
         if (sq.hp <= 0) {
-          deadIds.add(sq.id);
-          hit.lastAttacker.kills += 1;
+          deadSquadIds.add(sq.id);
+          if (hit.lastAttacker) hit.lastAttacker.kills += 1;
+          else if (hit.lastDefense) hit.lastDefense.kills += 1;
           emitVisualEvent(state, 'EXPLOSION', sectorId, {
             faction: sq.owner,
             unitType: sq.type,
@@ -990,12 +1304,39 @@ function resolveCombat(state: GameState): void {
           }
         }
       }
+
+      for (const def of [...playerDefenses, ...enemyDefenses]) {
+        const hit = defenseDamageMap.get(def.id);
+        if (!hit) continue;
+        const applied = Math.min(def.hp, hit.dmg);
+        def.hp -= hit.dmg;
+        if (def.owner === 'ENEMY') {
+          battle.playerDamageDealt += Math.round(applied);
+        } else {
+          battle.enemyDamageDealt += Math.round(applied);
+        }
+        if (def.hp <= 0) {
+          deadDefenseIds.add(def.id);
+          hit.lastAttacker.kills += 1;
+          emitVisualEvent(state, 'EXPLOSION', sectorId, {
+            faction: def.owner,
+            intensity: def.type === 'LASER_OBELISK' ? 1.6 : 1.25,
+          });
+          pushLog(
+            state,
+            'TAC',
+            def.owner === 'PLAYER' ? 'CRITICAL' : 'SUCCESS',
+            `${def.owner === 'PLAYER' ? 'FRIENDLY' : 'HOSTILE'} ${BUILDINGS[def.type].name.toUpperCase()} DESTROYED AT ${sectorId}.`,
+            sectorId
+          );
+        }
+      }
     } else {
       sector.inCombat = false;
       const finishedBattle = state.activeBattles[sectorId];
       if (finishedBattle) {
-        const remainingPlayer = playerSquads.length;
-        const remainingEnemy = enemySquads.length;
+        const remainingPlayer = playerSquads.length + playerDefenses.length;
+        const remainingEnemy = enemySquads.length + enemyDefenses.length;
         let outcomeText: string;
         let sev: LogSeverity;
         if (remainingPlayer > 0 && remainingEnemy === 0) {
@@ -1020,8 +1361,12 @@ function resolveCombat(state: GameState): void {
     }
   }
 
-  if (deadIds.size > 0) {
-    state.squads = state.squads.filter((s) => !deadIds.has(s.id));
+  if (deadSquadIds.size > 0) {
+    state.squads = state.squads.filter((s) => !deadSquadIds.has(s.id));
+  }
+  if (deadDefenseIds.size > 0) {
+    state.defenses = state.defenses.filter((d) => !deadDefenseIds.has(d.id));
+    recalculatePowerAndEconomy(state);
   }
 
   // Guarantee surviving stationed squads never retain stale transit state after combat
@@ -1055,13 +1400,15 @@ function resolveCaptures(state: GameState): void {
 
     const pCount = getStationedSquads(state, sectorId, 'PLAYER').length;
     const eCount = getStationedSquads(state, sectorId, 'ENEMY').length;
+    const pDef = getSectorDefenses(state, sectorId, 'PLAYER').length;
+    const eDef = getSectorDefenses(state, sectorId, 'ENEMY').length;
 
     let controller: CombatFaction | null = null;
     let count = 0;
-    if (pCount > 0 && eCount === 0) {
+    if (pCount > 0 && eCount === 0 && eDef === 0) {
       controller = 'PLAYER';
       count = pCount;
-    } else if (eCount > 0 && pCount === 0) {
+    } else if (eCount > 0 && pCount === 0 && pDef === 0) {
       controller = 'ENEMY';
       count = eCount;
     }
@@ -1081,6 +1428,16 @@ function resolveCaptures(state: GameState): void {
         sector.owner = controller;
         sector.captureProgress = 0;
         sector.capturingFaction = null;
+
+        // Destroy any remaining defenses belonging to the previous owner in this sector
+        const prevDefCount = state.defenses.length;
+        state.defenses = state.defenses.filter(
+          (d) => !(d.sectorId === sectorId && d.owner !== controller)
+        );
+        if (state.defenses.length !== prevDefCount) {
+          emitVisualEvent(state, 'EXPLOSION', sectorId, { intensity: 1.2 });
+        }
+
         emitVisualEvent(state, 'SECTOR_CAPTURED', sectorId, {
           faction: controller,
           label: sectorId,
@@ -1149,6 +1506,31 @@ function runEnemyAi(state: GameState): void {
     Math.min(20, ai.waveCount * diff.aiIncomePerWave) +
     Math.round(sectorIncome * diff.aiIncomeScale);
   ai.credits += enemyIncome;
+
+  // On BRUTAL, construct 1 Laser Obelisk at SEC-05 mid-game
+  if (
+    state.difficulty === 'BRUTAL' &&
+    !ai.obeliskBuilt &&
+    state.tickCount >= 110 &&
+    state.sectors[ENEMY_HQ_SECTOR].owner === 'ENEMY' &&
+    getSectorDefenses(state, ENEMY_HQ_SECTOR, 'ENEMY').length < MAX_DEFENSES_PER_SECTOR &&
+    ai.credits >= BUILDINGS.LASER_OBELISK.cost
+  ) {
+    ai.credits -= BUILDINGS.LASER_OBELISK.cost;
+    ai.obeliskBuilt = true;
+    state.defenses.push(createDefense(state, 'LASER_OBELISK', 'ENEMY', ENEMY_HQ_SECTOR));
+    emitVisualEvent(state, 'BUILD_COMPLETE', ENEMY_HQ_SECTOR, {
+      faction: 'ENEMY',
+      label: 'OBELISK',
+    });
+    pushLog(
+      state,
+      'TAC',
+      'CRITICAL',
+      'RADAR ALERT: HOSTILE LASER OBELISK CONSTRUCTED AT SEC-05!',
+      ENEMY_HQ_SECTOR
+    );
+  }
 
   // Production at SEC-05 (if enemy still owns SEC-05)
   if (ai.buildCooldown > 0) {
@@ -1351,17 +1733,31 @@ export function tick(state: GameState): void {
 
   // 2. Support power cooldowns
   for (const key of Object.keys(SUPPORT_POWERS) as SupportPowerType[]) {
+    const cfg = SUPPORT_POWERS[key];
+    if (!isSupportPowerUnlocked(state, key)) continue;
+    if (cfg.pausesOnLowPower && state.lowPower) continue;
     if (state.supportCooldowns[key] > 0) {
       state.supportCooldowns[key] -= 1;
       if (state.supportCooldowns[key] === 0) {
-        pushLog(state, 'OPS', 'SUCCESS', `${SUPPORT_POWERS[key].name.toUpperCase()} READY FOR DEPLOYMENT.`);
-        emitTransmission(
-          state,
-          'PILOT',
-          'VALKYRIE-1',
-          'AIR SUPPORT READY',
-          'Valkyrie-1 rearmed and on station. Designate target grid when ready.'
-        );
+        pushLog(state, 'OPS', 'SUCCESS', `${cfg.name.toUpperCase()} READY FOR DEPLOYMENT.`);
+        if (key === 'ION_CANNON') {
+          emitTransmission(
+            state,
+            'EVA',
+            'EVA-SYS',
+            'ION CANNON CHARGED',
+            'Orbital Ion Cannon charged and awaiting target coordinates.',
+            { urgent: true }
+          );
+        } else {
+          emitTransmission(
+            state,
+            'PILOT',
+            'VALKYRIE-1',
+            'AIR SUPPORT READY',
+            'Valkyrie-1 rearmed and on station. Designate target grid when ready.'
+          );
+        }
       }
     }
   }

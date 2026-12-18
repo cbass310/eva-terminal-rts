@@ -1,3 +1,4 @@
+import { getSectorDefenses, isDefenseOffline } from '../sim/engine';
 import type { Faction, GameState, SectorId, VisualEvent } from '../sim/types';
 
 interface LaserEffect {
@@ -267,6 +268,49 @@ export class TacticalCanvasRenderer {
           life: 0,
           maxLife: 0.9,
         });
+        break;
+      }
+      case 'ION_CANNON': {
+        this.shockwaves.push(
+          {
+            x: pos.x,
+            y: pos.y,
+            maxRadius: 112,
+            color: '#55EEFF',
+            life: 0,
+            maxLife: 1.15,
+          },
+          {
+            x: pos.x,
+            y: pos.y,
+            maxRadius: 78,
+            color: '#FFFFFF',
+            life: 0,
+            maxLife: 0.72,
+          },
+          {
+            x: pos.x,
+            y: pos.y,
+            maxRadius: 48,
+            color: '#A8FFFF',
+            life: 0,
+            maxLife: 0.45,
+          }
+        );
+        for (let i = 0; i < 28; i += 1) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 45 + Math.random() * 130;
+          this.particles.push({
+            x: pos.x,
+            y: pos.y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            color: i % 2 === 0 ? '#FFFFFF' : '#55EEFF',
+            size: 2 + Math.random() * 2.5,
+            life: 0,
+            maxLife: 0.55 + Math.random() * 0.45,
+          });
+        }
         break;
       }
       case 'SECTOR_CAPTURED': {
@@ -708,6 +752,57 @@ export class TacticalCanvasRenderer {
         }
       }
 
+      // Fortification pips (shield / diamond) on outer rim of sector node
+      const sectorDefenses = sec.scouted
+        ? getSectorDefenses(state, id)
+        : getSectorDefenses(state, id, 'PLAYER');
+      if (sectorDefenses.length > 0) {
+        sectorDefenses.forEach((def, idx) => {
+          const pipAngle = Math.PI * 0.14 + idx * 0.48;
+          const px = pos.x + Math.cos(pipAngle) * (baseR + 5);
+          const py = pos.y + Math.sin(pipAngle) * (baseR + 5);
+          const offline = isDefenseOffline(state, def);
+          const blink = Math.floor(this.elapsed * 4) % 2 === 0;
+          const pipColor = offline
+            ? blink
+              ? '#FFB000'
+              : 'rgba(255, 176, 0, 0.32)'
+            : def.owner === 'PLAYER'
+              ? '#33FF66'
+              : '#FF3333';
+
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.fillStyle = '#090D0A';
+          ctx.strokeStyle = pipColor;
+          ctx.shadowColor = pipColor;
+          ctx.shadowBlur = offline ? 2 : 6;
+          ctx.lineWidth = 1.5;
+
+          if (def.type === 'LASER_OBELISK') {
+            ctx.beginPath();
+            ctx.moveTo(0, -5.5);
+            ctx.lineTo(4.2, 0);
+            ctx.lineTo(0, 5.5);
+            ctx.lineTo(-4.2, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(-4, -4);
+            ctx.lineTo(4, -4);
+            ctx.lineTo(4, 0.5);
+            ctx.lineTo(0, 5);
+            ctx.lineTo(-4, 0.5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.restore();
+        });
+      }
+
       ctx.restore();
     }
   }
@@ -829,19 +924,29 @@ export class TacticalCanvasRenderer {
   }
 
   private drawTargetingOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
+    const isIon = state.targetingPower === 'ION_CANNON';
+    const accent = isIon ? '#66F0FF' : '#FFB000';
+    const reticleColor = isIon ? '#66F0FF' : '#FF3333';
+
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 176, 0, 0.14)';
+    ctx.fillStyle = isIon ? 'rgba(102, 240, 255, 0.14)' : 'rgba(255, 176, 0, 0.14)';
     ctx.fillRect(0, 0, this.width, 24);
-    ctx.fillStyle = '#FFB000';
+    ctx.fillStyle = accent;
     ctx.font = 'bold 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('AIRSTRIKE ARMED — LEFT-CLICK TARGET SECTOR (ESC / R-CLICK CANCEL)', this.width * 0.5, 12);
+    ctx.fillText(
+      isIon
+        ? 'ORBITAL ION CANNON ARMED — LEFT-CLICK TARGET SECTOR (ESC / R-CLICK CANCEL)'
+        : 'AIRSTRIKE ARMED — LEFT-CLICK TARGET SECTOR (ESC / R-CLICK CANCEL)',
+      this.width * 0.5,
+      12
+    );
 
     if (this.hoveredSectorId) {
       const pos = this.getNodePos(state, this.hoveredSectorId);
       const pulse = 36 + Math.sin(this.elapsed * 12) * 4;
-      ctx.strokeStyle = '#FF3333';
+      ctx.strokeStyle = reticleColor;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, pulse, 0, Math.PI * 2);

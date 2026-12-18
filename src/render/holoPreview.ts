@@ -199,6 +199,43 @@ export class HoloPreviewRenderer {
         this.addWirePart(g, new THREE.CylinderGeometry(0.065, 0.085, 1.38, 8), [0.82, 0.14, 0], [0, 0, Math.PI / 2]);
         break;
       }
+      case 'GUN_TURRET': {
+        // Reinforced octagonal pillbox base
+        this.addWirePart(g, new THREE.CylinderGeometry(0.82, 0.96, 0.56, 8), [0, -0.36, 0]);
+        // Armored rotating turret cupola
+        this.addWirePart(g, new THREE.CylinderGeometry(0.42, 0.54, 0.34, 8), [0, 0.1, 0]);
+        // Twin parallel autocannon barrels
+        this.addWirePart(g, new THREE.CylinderGeometry(0.055, 0.065, 1.15, 6), [0.68, 0.14, 0.16], [0, 0, Math.PI / 2]);
+        this.addWirePart(g, new THREE.CylinderGeometry(0.055, 0.065, 1.15, 6), [0.68, 0.14, -0.16], [0, 0, Math.PI / 2]);
+        // Rear ammo hopper & rangefinder
+        this.addWirePart(g, new THREE.BoxGeometry(0.38, 0.28, 0.54), [-0.52, 0.14, 0]);
+        break;
+      }
+      case 'LASER_OBELISK': {
+        // Heavy trapezoidal base pedestal
+        this.addWirePart(g, new THREE.CylinderGeometry(0.68, 0.96, 0.36, 4), [0, -0.56, 0], [0, Math.PI / 4, 0]);
+        // Tall tapered obelisk spire
+        this.addWirePart(g, new THREE.CylinderGeometry(0.14, 0.52, 1.42, 4), [0, 0.28, 0], [0, Math.PI / 4, 0]);
+        // Glowing crystalline focus tip
+        this.addWirePart(g, new THREE.OctahedronGeometry(0.24, 0), [0, 1.08, 0]);
+        // Capacitor energy collar rings
+        this.addWirePart(g, new THREE.TorusGeometry(0.42, 0.03, 6, 12), [0, 0.12, 0], [Math.PI / 2, 0, 0]);
+        this.addWirePart(g, new THREE.TorusGeometry(0.28, 0.025, 6, 12), [0, 0.62, 0], [Math.PI / 2, 0, 0]);
+        break;
+      }
+      case 'ION_UPLINK': {
+        // Orbital control base deck
+        this.addWirePart(g, new THREE.BoxGeometry(1.75, 0.36, 1.55), [0, -0.52, 0]);
+        // Support gantry pedestal
+        this.addWirePart(g, new THREE.CylinderGeometry(0.24, 0.36, 0.68, 8), [0, -0.04, -0.1]);
+        // Wide parabolic orbital dish array
+        this.addWirePart(g, new THREE.ConeGeometry(1.05, 0.45, 14, 1, true), [0, 0.54, 0.08], [Math.PI + 0.42, 0, 0]);
+        this.addWirePart(g, new THREE.TorusGeometry(1.02, 0.03, 6, 20), [0, 0.68, 0.15], [Math.PI / 2 + 0.42, 0, 0]);
+        // Central focal receiver needle
+        this.addWirePart(g, new THREE.CylinderGeometry(0.035, 0.055, 0.72, 6), [0, 0.78, 0.22], [0.42, 0, 0]);
+        this.addWirePart(g, new THREE.OctahedronGeometry(0.14, 0), [0, 1.08, 0.36]);
+        break;
+      }
       case 'AIRSTRIKE': {
         // Sleek delta-wing bomber silhouette
         this.addWirePart(g, new THREE.ConeGeometry(0.95, 1.85, 3), [0, 0.15, 0], [Math.PI / 2, 0, 0]);
@@ -209,6 +246,15 @@ export class HoloPreviewRenderer {
         this.addWirePart(g, new THREE.BoxGeometry(0.06, 0.42, 0.42), [0.36, 0.35, -0.68], [0, 0, -0.35]);
         // Target lock ring below
         this.addWirePart(g, new THREE.TorusGeometry(0.55, 0.03, 6, 16), [0, -0.52, 0], [Math.PI / 2, 0, 0]);
+        break;
+      }
+      case 'ION_CANNON': {
+        // Orbital satellite emitter array + descending beam + ground target rings
+        this.addWirePart(g, new THREE.OctahedronGeometry(0.36, 0), [0, 0.78, 0]);
+        this.addWirePart(g, new THREE.BoxGeometry(1.9, 0.08, 0.44), [0, 0.78, 0]);
+        this.addWirePart(g, new THREE.CylinderGeometry(0.09, 0.16, 1.45, 8), [0, 0.0, 0]);
+        this.addWirePart(g, new THREE.TorusGeometry(0.52, 0.03, 6, 18), [0, -0.62, 0], [Math.PI / 2, 0, 0]);
+        this.addWirePart(g, new THREE.TorusGeometry(0.92, 0.025, 6, 20), [0, -0.62, 0], [Math.PI / 2, 0, 0]);
         break;
       }
       default: {
@@ -228,8 +274,13 @@ export class HoloPreviewRenderer {
     this.currentModel = this.buildModel(key);
     this.pivot.add(this.currentModel);
 
-    // Accent color: amber for OPS airstrike, phosphor green for build/train
-    const col = key === 'AIRSTRIKE' ? 0xffb000 : 0x33ff66;
+    // Accent color: cyan-white for Ion Cannon/Uplink, amber for Airstrike, phosphor green otherwise
+    const col =
+      key === 'ION_CANNON' || key === 'ION_UPLINK'
+        ? 0x66f0ff
+        : key === 'AIRSTRIKE'
+          ? 0xffb000
+          : 0x33ff66;
     this.lineMaterial.color.setHex(col);
     this.fillMaterial.color.setHex(col);
   }

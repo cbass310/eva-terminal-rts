@@ -2,12 +2,22 @@ import {
   BUILDING_ORDER,
   BUILDINGS,
   DIFFICULTY_ORDER,
+  MAX_DEFENSES_PER_SECTOR,
   SUPPORT_POWER_ORDER,
   SUPPORT_POWERS,
   UNIT_ORDER,
   UNITS,
 } from '../sim/config';
-import { formatTickTime, getStationedSquads, isUnitUnlocked } from '../sim/engine';
+import {
+  canQueueBuilding,
+  formatTickTime,
+  getQueuedDefenseCount,
+  getSectorDefenses,
+  getStationedSquads,
+  isDefenseOffline,
+  isSupportPowerUnlocked,
+  isUnitUnlocked,
+} from '../sim/engine';
 import type {
   BlueprintId,
   BuildingType,
@@ -320,7 +330,23 @@ export class BunkerHud {
           </div>
         `;
 
+    const playerDefenses = getSectorDefenses(state, sec.id, 'PLAYER');
+    const enemyDefenses = sec.scouted ? getSectorDefenses(state, sec.id, 'ENEMY') : [];
+
     let squadRowsHtml = '';
+    for (const def of playerDefenses) {
+      const hpPct = Math.max(0, Math.round((def.hp / def.maxHp) * 100));
+      const offline = isDefenseOffline(state, def);
+      squadRowsHtml += `
+        <div class="squad-row defense ${offline ? 'offline' : ''}" title="${offline ? 'OFFLINE — Build Power Plant to restore' : 'Active sector fortification'}">
+          <span class="squad-callsign">${BUILDINGS[def.type].shortName}</span>
+          <span class="squad-type">DEFENSE</span>
+          <div class="hp-track"><div class="hp-fill ${offline ? 'offline' : ''}" style="width:${hpPct}%"></div></div>
+          <span class="squad-stance-tag" style="color:${offline ? 'var(--amber)' : 'var(--green)'}">${offline ? 'OFFLINE' : 'ACTIVE'}</span>
+        </div>
+      `;
+    }
+
     for (const sq of playerSquads) {
       const hpPct = Math.max(0, Math.round((sq.hp / sq.maxHp) * 100));
       squadRowsHtml += `
@@ -336,6 +362,17 @@ export class BunkerHud {
     if (!sec.scouted) {
       squadRowsHtml += `<div class="radar-degraded">LOW POWER — RADAR INTEL DEGRADED (HOSTILE TELEMETRY MASKED)</div>`;
     } else {
+      for (const def of enemyDefenses) {
+        const hpPct = Math.max(0, Math.round((def.hp / def.maxHp) * 100));
+        squadRowsHtml += `
+          <div class="squad-row hostile">
+            <span class="squad-callsign">${BUILDINGS[def.type].shortName}</span>
+            <span class="squad-type">FORTIF.</span>
+            <div class="hp-track"><div class="hp-fill hostile" style="width:${hpPct}%"></div></div>
+            <span class="squad-stance-tag" style="color:var(--red)">HOSTILE</span>
+          </div>
+        `;
+      }
       for (const sq of enemySquads) {
         const hpPct = Math.max(0, Math.round((sq.hp / sq.maxHp) * 100));
         squadRowsHtml += `
@@ -442,7 +479,7 @@ export class BunkerHud {
     } else if (bp && bp in SUPPORT_POWERS) {
       const cfg = SUPPORT_POWERS[bp as SupportPowerType];
       title = cfg.name.toUpperCase();
-      badge = `$${cfg.cost} · ${cfg.cooldown}s CD`;
+      badge = `${cfg.cost === 0 ? 'FREE' : `$${cfg.cost}`} · ${cfg.cooldown}s CHG`;
       detail = cfg.description;
     }
 
@@ -475,6 +512,11 @@ export class BunkerHud {
   private renderEvaCards(state: GameState): void {
     if (state.activeTab === 'BUILD') {
       const activeItem = state.buildingQueue[0];
+      const selectedSec = state.sectors[state.selectedSectorId];
+      const secDefUsed =
+        getSectorDefenses(state, selectedSec.id, 'PLAYER').length +
+        getQueuedDefenseCount(state, selectedSec.id);
+
       this.evaCards.innerHTML = BUILDING_ORDER.map((id) => {
         const cfg = BUILDINGS[id];
         const owned = state.buildings[id];
@@ -483,19 +525,26 @@ export class BunkerHud {
         const pct = isBuilding
           ? Math.min(100, Math.round((activeItem.progressTicks / activeItem.totalTicks) * 100))
           : 0;
+        const check = canQueueBuilding(state, id);
+        const isIon = id === 'ION_UPLINK';
+        const deployNote = cfg.isDefense
+          ? selectedSec.owner === 'PLAYER'
+            ? `TARGET: ${selectedSec.id} (${secDefUsed}/${MAX_DEFENSES_PER_SECTOR} SLOTS)`
+            : `SELECT FRIENDLY SECTOR TO DEPLOY`
+          : '';
 
         return `
           <button
-            class="blueprint-card"
+            class="blueprint-card ${isIon ? 'ion' : ''} ${check.ok ? '' : 'locked'}"
             data-kind="BUILDING"
             data-bp="${id}"
-            title="Left-click to queue ${cfg.name}; Right-click to cancel & refund"
+            title="${check.ok ? `Left-click to queue ${cfg.name}; Right-click to cancel & refund` : `${check.reason ?? 'Unavailable'} (Right-click to cancel queued)`}"
           >
-            ${isBuilding ? `<div class="bp-progress-bg" style="width:${pct}%"></div>` : ''}
+            ${isBuilding ? `<div class="bp-progress-bg ${isIon ? 'ion' : ''}" style="width:${pct}%"></div>` : ''}
             <div class="bp-header">
               <span class="bp-name">${cfg.name.toUpperCase()}</span>
               <div class="bp-badges">
-                <span class="bp-count">OWN: ${owned}</span>
+                <span class="bp-count">${cfg.maxCount === 1 ? (owned > 0 ? 'ONLINE' : 'MAX 1') : `OWN: ${owned}`}</span>
                 ${queuedCount > 0 ? `<span class="bp-queue">Q:${queuedCount}</span>` : ''}
               </div>
             </div>
@@ -505,11 +554,14 @@ export class BunkerHud {
               <span style="color:${cfg.powerDelta >= 0 ? 'var(--green)' : 'var(--amber)'}">
                 ${cfg.powerDelta >= 0 ? `+${cfg.powerDelta}` : cfg.powerDelta} MW
               </span>
+              ${cfg.maxHp ? `<span>${cfg.maxHp} HP</span>` : ''}
             </div>
             <div class="bp-desc">${escapeHtml(cfg.description)}</div>
+            ${deployNote && check.ok ? `<div class="bp-deploy-note">${deployNote}</div>` : ''}
+            ${!check.ok && check.reason ? `<div class="bp-lock-note">LOCKED // ${escapeHtml(check.reason)}</div>` : ''}
             ${
               isBuilding
-                ? `<div class="bp-progress-bar"><div class="bp-progress-fill" style="width:${pct}%"></div></div>`
+                ? `<div class="bp-progress-bar"><div class="bp-progress-fill ${isIon ? 'ion' : ''}" style="width:${pct}%"></div></div>`
                 : ''
             }
           </button>
@@ -563,37 +615,56 @@ export class BunkerHud {
       return;
     }
 
-    // OPS tab
+    // OPS tab (AIRSTRIKE + ION_CANNON)
     this.evaCards.innerHTML = SUPPORT_POWER_ORDER.map((id) => {
       const cfg = SUPPORT_POWERS[id];
+      const isIon = id === 'ION_CANNON';
+      const unlocked = isSupportPowerUnlocked(state, id);
       const cd = state.supportCooldowns[id];
       const isArmed = state.targetingPower === id;
       const canAfford = state.credits >= cfg.cost;
-      const ready = cd === 0 && canAfford;
+      const chargePaused = Boolean(cfg.pausesOnLowPower && state.lowPower && cd > 0);
+      const ready = unlocked && cd === 0 && canAfford;
       const isDisabled = !ready && !isArmed;
-      const cdPct = cd > 0 ? Math.round(((cfg.cooldown - cd) / cfg.cooldown) * 100) : 100;
-      const statusLabel = isArmed
-        ? 'ARMED'
-        : cd > 0
-          ? `${cd}s CD`
-          : canAfford
-            ? 'READY'
-            : `NEED $${cfg.cost}`;
-      const statusColor = isArmed
-        ? 'var(--amber)'
-        : ready
-          ? 'var(--green)'
-          : 'var(--red)';
+      const cdPct = unlocked && cd > 0 ? Math.round(((cfg.cooldown - cd) / cfg.cooldown) * 100) : unlocked ? 100 : 0;
+
+      const statusLabel = !unlocked
+        ? 'LOCKED'
+        : isArmed
+          ? 'ARMED'
+          : cd > 0
+            ? chargePaused
+              ? `PAUSED ${cd}s`
+              : `${cd}s CHG`
+            : canAfford
+              ? 'READY'
+              : `NEED $${cfg.cost}`;
+
+      const statusColor = !unlocked
+        ? 'var(--red)'
+        : isArmed
+          ? isIon
+            ? '#66F0FF'
+            : 'var(--amber)'
+          : ready
+            ? isIon
+              ? '#66F0FF'
+              : 'var(--green)'
+            : chargePaused
+              ? 'var(--amber)'
+              : 'var(--red)';
+
+      const reqLabel = cfg.requiresBuilding ? BUILDINGS[cfg.requiresBuilding].shortName : '';
 
       return `
         <button
-          class="blueprint-card ops ${isArmed ? 'armed' : ''} ${isDisabled ? 'locked' : ''}"
+          class="blueprint-card ops ${isIon ? 'ion' : ''} ${isArmed ? 'armed' : ''} ${isDisabled ? 'locked' : ''}"
           data-kind="OPS"
           data-bp="${id}"
           ${isDisabled ? 'disabled' : ''}
-          title="${ready ? 'Click to arm, then click target sector on tactical map' : cd > 0 ? `Recharging (${cd}s remaining)` : `Requires $${cfg.cost} credits`}"
+          title="${ready ? 'Click to arm, then click target sector on tactical map' : !unlocked ? `Build ${reqLabel} first` : chargePaused ? 'Charging paused during LOW POWER' : cd > 0 ? `Charging (${cd}s remaining)` : `Requires $${cfg.cost} credits`}"
         >
-          ${cd > 0 ? `<div class="bp-progress-bg cooldown" style="width:${cdPct}%"></div>` : ''}
+          ${unlocked && cd > 0 ? `<div class="bp-progress-bg ${isIon ? 'ion' : 'cooldown'}" style="width:${cdPct}%"></div>` : ''}
           <div class="bp-header">
             <span class="bp-name">${cfg.name.toUpperCase()}</span>
             <div class="bp-badges">
@@ -603,14 +674,16 @@ export class BunkerHud {
             </div>
           </div>
           <div class="bp-stats">
-            <span>$${cfg.cost}</span>
-            <span>${cfg.cooldown}s COOLDOWN</span>
-            <span>${cfg.damage} BURST DMG</span>
+            <span>${cfg.cost === 0 ? 'FREE' : `$${cfg.cost}`}</span>
+            <span>${cfg.cooldown}s CHARGE</span>
+            <span>${cfg.damage} DMG</span>
           </div>
           <div class="bp-desc">${escapeHtml(cfg.description)}</div>
+          ${!unlocked ? `<div class="bp-lock-note">LOCKED // BUILD ${reqLabel}</div>` : ''}
+          ${chargePaused ? `<div class="bp-lock-note" style="color:var(--amber)">CHARGE PAUSED // LOW POWER</div>` : ''}
           ${
-            cd > 0
-              ? `<div class="bp-progress-bar"><div class="bp-progress-fill amber" style="width:${cdPct}%"></div></div>`
+            unlocked && cd > 0
+              ? `<div class="bp-progress-bar"><div class="bp-progress-fill ${isIon ? 'ion' : 'amber'}" style="width:${cdPct}%"></div></div>`
               : ''
           }
         </button>

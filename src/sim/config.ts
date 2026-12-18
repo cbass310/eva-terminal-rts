@@ -159,9 +159,65 @@ export const BUILDINGS: Record<BuildingType, BuildingConfig> = {
     powerDelta: -30,
     description: 'Unlocks Light Tank production. Draws 30 MW.',
   },
+  GUN_TURRET: {
+    id: 'GUN_TURRET',
+    name: 'Gun Turret',
+    shortName: 'TURRET',
+    cost: 350,
+    buildTime: 6,
+    powerDelta: -10,
+    isDefense: true,
+    maxHp: 220,
+    baseDamage: 28,
+    multipliers: {
+      INFANTRY: 1.8,
+      ROCKET_SQUAD: 1.2,
+      LIGHT_TANK: 0.5,
+    },
+    description: 'Anti-infantry bunker deployed to selected friendly sector (1.8x Inf, 0.5x Tank).',
+  },
+  LASER_OBELISK: {
+    id: 'LASER_OBELISK',
+    name: 'Laser Obelisk',
+    shortName: 'OBELISK',
+    cost: 750,
+    buildTime: 10,
+    powerDelta: -35,
+    requiresBuilding: 'WAR_FACTORY',
+    isDefense: true,
+    requiresPowerOnline: true,
+    maxHp: 320,
+    baseDamage: 46,
+    multipliers: {
+      INFANTRY: 0.8,
+      ROCKET_SQUAD: 1.2,
+      LIGHT_TANK: 2.2,
+    },
+    description: 'Heavy anti-armor spire on selected friendly sector (2.2x Tank). OFFLINE in LOW POWER.',
+  },
+  ION_UPLINK: {
+    id: 'ION_UPLINK',
+    name: 'Ion Uplink',
+    shortName: 'ION UPLINK',
+    cost: 1200,
+    buildTime: 14,
+    powerDelta: -40,
+    requiresBuilding: 'WAR_FACTORY',
+    maxCount: 1,
+    description: 'Orbital command array (Max 1). Unlocks Orbital Ion Cannon in [E] OPS. Draws 40 MW.',
+  },
 };
 
-export const BUILDING_ORDER: BuildingType[] = ['POWER_PLANT', 'BARRACKS', 'WAR_FACTORY'];
+export const MAX_DEFENSES_PER_SECTOR = 2;
+
+export const BUILDING_ORDER: BuildingType[] = [
+  'POWER_PLANT',
+  'BARRACKS',
+  'WAR_FACTORY',
+  'GUN_TURRET',
+  'LASER_OBELISK',
+  'ION_UPLINK',
+];
 
 export const UNITS: Record<UnitType, UnitConfig> = {
   INFANTRY: {
@@ -232,9 +288,20 @@ export const SUPPORT_POWERS: Record<SupportPowerType, SupportPowerConfig> = {
     damage: 165,
     description: 'Precision bomber run dealing heavy burst damage to all hostiles in target sector.',
   },
+  ION_CANNON: {
+    id: 'ION_CANNON',
+    name: 'Orbital Ion Cannon',
+    shortName: 'ION CANNON',
+    cost: 0,
+    cooldown: 75,
+    damage: 450,
+    requiresBuilding: 'ION_UPLINK',
+    pausesOnLowPower: true,
+    description: 'Free orbital strike (450 DMG to all hostile squads & defenses). Charge pauses in LOW POWER.',
+  },
 };
 
-export const SUPPORT_POWER_ORDER: SupportPowerType[] = ['AIRSTRIKE'];
+export const SUPPORT_POWER_ORDER: SupportPowerType[] = ['AIRSTRIKE', 'ION_CANNON'];
 
 export const STANCE_MODIFIERS = {
   ENGAGE: { attackMult: 1.0, damageTakenMult: 1.0, label: 'ENGAGE' },
