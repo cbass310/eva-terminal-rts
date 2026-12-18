@@ -1,4 +1,4 @@
-import { getSectorDefenses, isDefenseOffline } from '../sim/engine';
+import { getSector, getSectorDefenses, isDefenseOffline } from '../sim/engine';
 import type { Faction, GameState, SectorId, VisualEvent } from '../sim/types';
 
 interface LaserEffect {
@@ -110,9 +110,10 @@ export class TacticalCanvasRenderer {
   }
 
   private getNodePos(state: GameState, sectorId: SectorId): { x: number; y: number } {
-    const node = state.sectors[sectorId];
-    const padX = 48;
-    const padY = 46;
+    const node = getSector(state, sectorId);
+    const count = state.sectorOrder.length;
+    const padX = count >= 9 ? 34 : count >= 7 ? 38 : 46;
+    const padY = count >= 9 ? 36 : count >= 7 ? 40 : 44;
     return {
       x: padX + node.x * (this.width - padX * 2),
       y: padY + node.y * (this.height - padY * 2),
@@ -124,7 +125,7 @@ export class TacticalCanvasRenderer {
     const rect = this.canvas.getBoundingClientRect();
     const mx = clientX - rect.left;
     const my = clientY - rect.top;
-    const hitRadius = 34;
+    const hitRadius = this.lastState.sectorOrder.length >= 9 ? 25 : 32;
 
     for (const id of this.lastState.sectorOrder) {
       const pos = this.getNodePos(this.lastState, id);
@@ -484,10 +485,10 @@ export class TacticalCanvasRenderer {
 
   private drawCorridors(ctx: CanvasRenderingContext2D, state: GameState): void {
     const drawn = new Set<string>();
-    const selected = state.sectors[state.selectedSectorId];
+    const selected = getSector(state, state.selectedSectorId);
 
     for (const id of state.sectorOrder) {
-      const sec = state.sectors[id];
+      const sec = getSector(state, id);
       const p1 = this.getNodePos(state, id);
 
       for (const targetId of sec.connections) {
@@ -505,7 +506,6 @@ export class TacticalCanvasRenderer {
           this.hoveredSectorId !== null &&
           (id === this.hoveredSectorId || targetId === this.hoveredSectorId);
 
-        // Base glow corridor
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
@@ -515,10 +515,9 @@ export class TacticalCanvasRenderer {
           : isAdjacentToSelected
             ? 'rgba(51, 255, 102, 0.34)'
             : 'rgba(51, 255, 102, 0.16)';
-        ctx.lineWidth = isHoveredRoute ? 3 : isAdjacentToSelected ? 2 : 1.5;
+        ctx.lineWidth = isHoveredRoute ? 3 : isAdjacentToSelected ? 2 : 1.4;
         ctx.stroke();
 
-        // Subtle animated flow ticks on adjacent corridors
         if (isAdjacentToSelected) {
           ctx.setLineDash([6, 10]);
           ctx.lineDashOffset = -this.elapsed * 26;
@@ -541,14 +540,11 @@ export class TacticalCanvasRenderer {
 
     for (const sq of state.squads) {
       if (!sq.targetSectorId) continue;
+      const originSec = state.sectors[sq.sectorId];
+      const destSec = state.sectors[sq.targetSectorId];
+      if (!originSec || !destSec) continue;
 
-      // Under low power, hide enemy movements between unscouted sectors
-      if (
-        sq.owner === 'ENEMY' &&
-        state.lowPower &&
-        !state.sectors[sq.sectorId].scouted &&
-        !state.sectors[sq.targetSectorId].scouted
-      ) {
+      if (sq.owner === 'ENEMY' && state.lowPower && !originSec.scouted && !destSec.scouted) {
         continue;
       }
 
@@ -565,7 +561,6 @@ export class TacticalCanvasRenderer {
       const ty = from.y + (to.y - from.y) * trailFrac;
 
       ctx.save();
-      // Glowing corridor progress streak behind chevron
       const trailGrad = ctx.createLinearGradient(tx, ty, x, y);
       trailGrad.addColorStop(0, `${color}00`);
       trailGrad.addColorStop(1, `${color}CC`);
@@ -576,7 +571,6 @@ export class TacticalCanvasRenderer {
       ctx.lineTo(x, y);
       ctx.stroke();
 
-      // Animated double-chevron transit pip
       ctx.translate(x, y);
       ctx.rotate(angle);
       ctx.shadowColor = color;
@@ -585,7 +579,6 @@ export class TacticalCanvasRenderer {
       ctx.fillStyle = color;
       const scale = sq.type === 'LIGHT_TANK' ? 1.25 : sq.type === 'ROCKET_SQUAD' ? 1.05 : 0.92;
 
-      // Leading solid chevron
       ctx.beginPath();
       ctx.moveTo(7 * scale, 0);
       ctx.lineTo(-2 * scale, -5 * scale);
@@ -594,7 +587,6 @@ export class TacticalCanvasRenderer {
       ctx.closePath();
       ctx.fill();
 
-      // Trailing echo chevron
       ctx.globalAlpha = 0.72;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -608,61 +600,64 @@ export class TacticalCanvasRenderer {
   }
 
   private drawSectors(ctx: CanvasRenderingContext2D, state: GameState): void {
+    const nodeCount = state.sectorOrder.length;
+    const isDense = nodeCount >= 9;
+    const isMedium = nodeCount >= 7;
+
     for (const id of state.sectorOrder) {
-      const sec = state.sectors[id];
+      const sec = getSector(state, id);
       const pos = this.getNodePos(state, id);
       const color = FACTION_COLORS[sec.owner];
       const isSelected = state.selectedSectorId === id;
       const isHovered = this.hoveredSectorId === id;
-      const baseR = id === 'SEC-01' || id === 'SEC-05' ? 27 : 23;
+      const isHq = id === state.playerHqSectorId || id === state.enemyHqSectorId;
+      const baseR = isDense ? (isHq ? 20 : 17) : isMedium ? (isHq ? 23 : 19) : isHq ? 26 : 22;
 
       ctx.save();
 
       // Faction control halo
-      const haloGrad = ctx.createRadialGradient(pos.x, pos.y, baseR * 0.4, pos.x, pos.y, baseR * 2.0);
+      const haloGrad = ctx.createRadialGradient(pos.x, pos.y, baseR * 0.4, pos.x, pos.y, baseR * 1.9);
       haloGrad.addColorStop(0, `${color}30`);
       haloGrad.addColorStop(1, `${color}00`);
       ctx.fillStyle = haloGrad;
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, baseR * 2.0, 0, Math.PI * 2);
+      ctx.arc(pos.x, pos.y, baseR * 1.9, 0, Math.PI * 2);
       ctx.fill();
 
       // Contested crimson pulse ring + rotating warning arcs
       if (sec.inCombat) {
         const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 9);
-        const waveR = baseR + 6 + ((this.elapsed * 26) % 18);
-        const waveAlpha = Math.max(0, 1 - (waveR - baseR - 6) / 18);
+        const waveR = baseR + 5 + ((this.elapsed * 24) % 15);
+        const waveAlpha = Math.max(0, 1 - (waveR - baseR - 5) / 15);
 
         ctx.strokeStyle = `rgba(255, 51, 51, ${0.5 + pulse * 0.48})`;
-        ctx.lineWidth = 2.6;
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, baseR + 6 + pulse * 4, 0, Math.PI * 2);
+        ctx.arc(pos.x, pos.y, baseR + 5 + pulse * 3.5, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Secondary expanding crimson threat ripple
         ctx.strokeStyle = `rgba(255, 51, 51, ${waveAlpha * 0.65})`;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(pos.x, pos.y, waveR, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Rotating dashed danger halo
         ctx.save();
         ctx.translate(pos.x, pos.y);
         ctx.rotate(this.elapsed * 1.6);
-        ctx.setLineDash([6, 6]);
+        ctx.setLineDash([5, 5]);
         ctx.strokeStyle = 'rgba(255, 176, 0, 0.7)';
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.3;
         ctx.beginPath();
-        ctx.arc(0, 0, baseR + 11, 0, Math.PI * 2);
+        ctx.arc(0, 0, baseR + 9, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
       // Selection bracket corners
       if (isSelected || isHovered) {
-        const br = baseR + (isSelected ? 10 : 7);
-        const corner = 7;
+        const br = baseR + (isSelected ? 8 : 6);
+        const corner = isDense ? 5.5 : 7;
         ctx.strokeStyle = isSelected ? '#33FF66' : 'rgba(255, 176, 0, 0.85)';
         ctx.lineWidth = isSelected ? 2 : 1.5;
         const corners = [
@@ -683,12 +678,12 @@ export class TacticalCanvasRenderer {
       // Capture progress arc
       if (sec.captureProgress > 0 && sec.capturingFaction) {
         ctx.strokeStyle = FACTION_COLORS[sec.capturingFaction];
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 3.2;
         ctx.beginPath();
         ctx.arc(
           pos.x,
           pos.y,
-          baseR + 4,
+          baseR + 3.5,
           -Math.PI / 2,
           -Math.PI / 2 + (Math.PI * 2 * sec.captureProgress) / 100
         );
@@ -698,7 +693,7 @@ export class TacticalCanvasRenderer {
       // Main bunker node body
       ctx.fillStyle = '#0D120F';
       ctx.strokeStyle = color;
-      ctx.lineWidth = isSelected ? 2.5 : 1.8;
+      ctx.lineWidth = isSelected ? 2.4 : 1.7;
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, baseR, 0, Math.PI * 2);
       ctx.fill();
@@ -706,20 +701,20 @@ export class TacticalCanvasRenderer {
 
       // Inner sector ID
       ctx.fillStyle = color;
-      ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.font = `bold ${isDense ? 8.5 : 9.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(sec.id, pos.x, pos.y - 5);
+      ctx.fillText(sec.id, pos.x, pos.y - (isDense ? 4 : 5));
 
       // Income rate inside node
-      ctx.fillStyle = 'rgba(220, 240, 224, 0.8)';
-      ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(`+$${sec.incomePerTick}`, pos.x, pos.y + 7);
+      ctx.fillStyle = 'rgba(220, 240, 224, 0.82)';
+      ctx.font = `${isDense ? 8 : 8.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText(`+$${sec.incomePerTick}`, pos.x, pos.y + (isDense ? 5.5 : 6.5));
 
       // Name label below node
       ctx.fillStyle = 'rgba(205, 225, 210, 0.9)';
-      ctx.font = 'bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(sec.shortLabel, pos.x, pos.y + baseR + 13);
+      ctx.font = `bold ${isDense ? 8 : 9}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText(sec.shortLabel, pos.x, pos.y + baseR + (isDense ? 10 : 12));
 
       // Stationed squad pips above node
       const pCount = state.squads.filter(
@@ -729,26 +724,26 @@ export class TacticalCanvasRenderer {
         (s) => s.sectorId === id && s.targetSectorId === null && s.owner === 'ENEMY'
       ).length;
 
-      const badgeY = pos.y - baseR - 12;
+      const badgeY = pos.y - baseR - (isDense ? 9 : 11);
       if (!sec.scouted) {
         ctx.fillStyle = '#FFB000';
-        ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.font = `bold ${isDense ? 8 : 9}px ui-monospace, SFMono-Regular, Menlo, monospace`;
         ctx.fillText('? SIG LOST', pos.x, badgeY);
       } else {
         const parts: Array<{ text: string; col: string }> = [];
         if (pCount > 0) parts.push({ text: `F:${pCount}`, col: '#33FF66' });
         if (eCount > 0) parts.push({ text: `H:${eCount}`, col: '#FF3333' });
 
+        ctx.font = `bold ${isDense ? 8.5 : 9.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
         if (parts.length === 1) {
           ctx.fillStyle = parts[0].col;
-          ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
           ctx.fillText(parts[0].text, pos.x, badgeY);
         } else if (parts.length === 2) {
-          ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+          const offset = isDense ? 13 : 16;
           ctx.fillStyle = parts[0].col;
-          ctx.fillText(parts[0].text, pos.x - 16, badgeY);
+          ctx.fillText(parts[0].text, pos.x - offset, badgeY);
           ctx.fillStyle = parts[1].col;
-          ctx.fillText(parts[1].text, pos.x + 16, badgeY);
+          ctx.fillText(parts[1].text, pos.x + offset, badgeY);
         }
       }
 

@@ -24,7 +24,28 @@ export type GameSpeed = 0 | 1 | 2;
 
 export type Difficulty = 'RECRUIT' | 'COMMANDER' | 'BRUTAL';
 
-export type SectorId = 'SEC-01' | 'SEC-02' | 'SEC-03' | 'SEC-04' | 'SEC-05';
+export type MissionIndex = 1 | 2 | 3;
+
+export type CutsceneId = 'mission1' | 'mission2' | 'mission3' | 'victory';
+
+export type CampaignPerkId =
+  | 'REINFORCED_HULLS'
+  | 'RAPID_MOBILIZATION'
+  | 'OVERCLOCKED_GRID'
+  | 'FORTIFIED_DOCTRINE'
+  | 'ORBITAL_PRIORITY'
+  | 'WAR_CHEST';
+
+export type SectorId =
+  | 'SEC-01'
+  | 'SEC-02'
+  | 'SEC-03'
+  | 'SEC-04'
+  | 'SEC-05'
+  | 'SEC-06'
+  | 'SEC-07'
+  | 'SEC-08'
+  | 'SEC-09';
 
 export type EvaTab = 'BUILD' | 'TRAIN' | 'OPS';
 
@@ -242,12 +263,64 @@ export interface DifficultyConfig {
   startingAiCredits: number;
 }
 
+export interface CampaignPerkConfig {
+  id: CampaignPerkId;
+  name: string;
+  shortTag: string;
+  description: string;
+  category: 'ARMOR' | 'PRODUCTION' | 'POWER' | 'DEFENSE' | 'ORBITAL' | 'LOGISTICS';
+}
+
+export type MissionSectorTemplate = Omit<
+  SectorNode,
+  'captureProgress' | 'capturingFaction' | 'scouted' | 'inCombat' | 'lastCombatTick'
+>;
+
+export interface MissionConfig {
+  index: MissionIndex;
+  codeName: string;
+  subtitle: string;
+  cutsceneId: CutsceneId;
+  playerHqSectorId: SectorId;
+  enemyHqSectorId: SectorId;
+  sectorOrder: SectorId[];
+  sectors: Partial<Record<SectorId, MissionSectorTemplate>>;
+  startingEnemySquads: Array<{ type: UnitType; sectorId: SectorId }>;
+  startingEnemyDefenses: Array<{
+    type: DefenseType;
+    sectorId: SectorId;
+    minDifficulty?: Difficulty;
+  }>;
+  aiBuildCooldownDelta: number;
+  aiTankUnlockDelta: number;
+  aiWaveIntervalDelta: number;
+  aiIncomeBonus: number;
+  multiLaneWaves: boolean;
+}
+
+export interface CampaignState {
+  missionIndex: MissionIndex;
+  missionName: string;
+  activePerks: CampaignPerkId[];
+  pendingDraftPerks: CampaignPerkId[];
+  totalSquadsTrained: number;
+  totalHostilesDestroyed: number;
+  totalTime: number;
+  totalSectorsCaptured: number;
+  totalAirstrikesCalled: number;
+  totalIonCannonsFired: number;
+  campaignComplete: boolean;
+}
+
 export interface GameState {
   tickCount: number;
   speed: GameSpeed;
   previousSpeed: 1 | 2;
   difficulty: Difficulty;
   outcome: MatchOutcome;
+  playerHqSectorId: SectorId;
+  enemyHqSectorId: SectorId;
+  campaign: CampaignState;
   credits: number;
   incomePerTick: number;
   powerUsed: number;
@@ -258,7 +331,7 @@ export interface GameState {
   unitQueue: QueueItem[];
   supportCooldowns: Record<SupportPowerType, number>;
   targetingPower: SupportPowerType | null;
-  sectors: Record<SectorId, SectorNode>;
+  sectors: Partial<Record<SectorId, SectorNode>>;
   sectorOrder: SectorId[];
   squads: Squad[];
   defenses: DefenseEmplacement[];

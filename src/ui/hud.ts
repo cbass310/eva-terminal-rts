@@ -1,6 +1,7 @@
 import {
   BUILDING_ORDER,
   BUILDINGS,
+  CAMPAIGN_PERKS,
   DIFFICULTY_ORDER,
   MAX_DEFENSES_PER_SECTOR,
   SUPPORT_POWER_ORDER,
@@ -11,9 +12,14 @@ import {
 import {
   canQueueBuilding,
   formatTickTime,
+  getEffectiveBuildingCost,
+  getEffectiveSupportCooldown,
+  getEffectiveUnitBuildTime,
   getQueuedDefenseCount,
+  getSector,
   getSectorDefenses,
   getStationedSquads,
+  hasPerk,
   isDefenseOffline,
   isSupportPowerUnlocked,
   isUnitUnlocked,
@@ -66,13 +72,12 @@ export class BunkerHud {
   private commsFeed: HTMLElement;
   private holoMeta: HTMLElement;
   private evaTabs: HTMLElement;
+  private perkStrip: HTMLElement;
   private evaCards: HTMLElement;
-  private outcomeModal: HTMLElement;
   private actions: HudActions;
 
   private lastLogHeadId = '';
   private lastLogLength = -1;
-  private lastOutcome: string = 'ONGOING';
 
   constructor(actions: HudActions) {
     this.actions = actions;
@@ -82,8 +87,8 @@ export class BunkerHud {
     this.commsFeed = this.mustGet('comms-feed');
     this.holoMeta = this.mustGet('holo-meta');
     this.evaTabs = this.mustGet('eva-tabs');
+    this.perkStrip = this.mustGet('perk-strip');
     this.evaCards = this.mustGet('eva-cards');
-    this.outcomeModal = this.mustGet('outcome-modal');
 
     this.bindDelegatedEvents();
   }
@@ -95,7 +100,6 @@ export class BunkerHud {
   }
 
   private bindDelegatedEvents(): void {
-    // Top bar actions
     this.topBar.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
       if (!btn) return;
@@ -109,7 +113,6 @@ export class BunkerHud {
       else if (act === 'restart') this.actions.onRestart();
     });
 
-    // Sector controls (stance toggles & quick deploy)
     this.sectorControls.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
       if (!btn) return;
@@ -128,7 +131,6 @@ export class BunkerHud {
       }
     });
 
-    // Critical alert focus button
     this.criticalAlert.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-focus]');
       if (btn?.dataset.focus) {
@@ -136,7 +138,6 @@ export class BunkerHud {
       }
     });
 
-    // Comms log inline [FOCUS] buttons
     this.commsFeed.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-focus]');
       if (btn?.dataset.focus) {
@@ -144,7 +145,6 @@ export class BunkerHud {
       }
     });
 
-    // EVA tabs
     this.evaTabs.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
       if (btn?.dataset.tab) {
@@ -152,7 +152,6 @@ export class BunkerHud {
       }
     });
 
-    // EVA blueprint cards (left-click queue/arm, right-click cancel, hover hologram)
     this.evaCards.addEventListener('click', (e) => {
       const card = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-bp]');
       if (!card || card.disabled || card.classList.contains('locked')) return;
@@ -182,12 +181,6 @@ export class BunkerHud {
         this.actions.onHoverBlueprint(card.dataset.bp as BlueprintId);
       }
     });
-
-    // Outcome modal restart
-    this.outcomeModal.addEventListener('click', (e) => {
-      const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-action="restart"]');
-      if (btn) this.actions.onRestart();
-    });
   }
 
   public render(state: GameState, isMuted: boolean): void {
@@ -197,8 +190,8 @@ export class BunkerHud {
     this.renderCommsFeed(state);
     this.renderHoloMeta(state);
     this.renderEvaTabs(state);
+    this.renderPerkStrip(state);
     this.renderEvaCards(state);
-    this.renderOutcomeModal(state);
   }
 
   private renderTopBar(state: GameState, isMuted: boolean): void {
@@ -207,6 +200,7 @@ export class BunkerHud {
         ? Math.min(100, Math.round((state.powerUsed / state.powerCapacity) * 100))
         : 100;
     const barClass = state.lowPower ? 'crit' : powerPct >= 85 ? 'warn' : '';
+    const opShort = state.campaign.missionName.replace(/^OPERATION:\s*/i, '');
 
     const diffButtons = DIFFICULTY_ORDER.map(
       (diff) => `
@@ -223,7 +217,11 @@ export class BunkerHud {
       <div class="top-group">
         <div class="brand-tag">
           <span class="brand-dot"></span>
-          <span>EVA TERMINAL RTS</span>
+          <span>EVA RTS</span>
+        </div>
+        <div class="mission-badge" title="${escapeHtml(state.campaign.missionName)}">
+          <span class="mission-num">MISSION ${state.campaign.missionIndex}/3</span>
+          <span class="mission-op">${escapeHtml(opShort)}</span>
         </div>
         <div class="telemetry-pill" title="Available credits and net income per tick">
           <span class="telemetry-label">CREDITS</span>
@@ -231,14 +229,14 @@ export class BunkerHud {
           <span class="telemetry-sub">+$${state.incomePerTick}/s</span>
         </div>
         <div class="power-box ${state.lowPower ? 'low-power' : ''}" title="Power grid load (used / capacity MW)">
-          <span class="telemetry-label">POWER</span>
+          <span class="telemetry-label">PWR</span>
           <div class="power-bar-track">
             <div class="power-bar-fill ${barClass}" style="width:${powerPct}%"></div>
           </div>
           <span class="telemetry-val" style="color:${state.lowPower ? 'var(--red)' : 'var(--green)'}">
-            ${state.powerUsed}/${state.powerCapacity} MW
+            ${state.powerUsed}/${state.powerCapacity}
           </span>
-          ${state.lowPower ? '<span class="low-power-badge">LOW POWER</span>' : ''}
+          ${state.lowPower ? '<span class="low-power-badge">LOW</span>' : ''}
         </div>
       </div>
 
@@ -252,23 +250,42 @@ export class BunkerHud {
         </div>
         <div class="btn-group">
           <button class="term-btn ${state.speed === 0 ? 'amber-active' : ''}" data-action="pause" title="Pause / Resume [SPACE]">
-            ${state.speed === 0 ? 'PAUSED' : 'II PAUSE'}
+            ${state.speed === 0 ? 'PAUSED' : 'II'}
           </button>
           <button class="term-btn ${state.speed === 1 ? 'active' : ''}" data-action="speed-1" title="Normal speed (1 tick/sec)">1x</button>
           <button class="term-btn ${state.speed === 2 ? 'active' : ''}" data-action="speed-2" title="Fast speed (2 ticks/sec)">2x</button>
         </div>
         <div class="btn-group">
           <button class="term-btn ${isMuted ? 'amber-active' : ''}" data-action="mute" title="Toggle procedural Web Audio SFX">
-            ${isMuted ? 'SFX: MUTE' : 'SFX: ON'}
+            ${isMuted ? 'MUTE' : 'SFX'}
           </button>
-          <button class="term-btn danger" data-action="restart" title="Restart match">RESTART</button>
+          <button class="term-btn danger" data-action="restart" title="Restart full 3-mission campaign">RESET</button>
         </div>
       </div>
     `;
   }
 
+  private renderPerkStrip(state: GameState): void {
+    const perks = state.campaign.activePerks;
+    if (perks.length === 0) {
+      this.perkStrip.classList.add('hidden');
+      this.perkStrip.innerHTML = '';
+      return;
+    }
+    this.perkStrip.classList.remove('hidden');
+    this.perkStrip.innerHTML = `
+      <span class="perk-strip-label">PERKS:</span>
+      ${perks
+        .map((id) => {
+          const p = CAMPAIGN_PERKS[id];
+          return `<span class="perk-badge" title="${escapeHtml(p.name)}: ${escapeHtml(p.description)}">${escapeHtml(p.shortTag)}</span>`;
+        })
+        .join('')}
+    `;
+  }
+
   private renderSectorControls(state: GameState): void {
-    const sec = state.sectors[state.selectedSectorId];
+    const sec = getSector(state, state.selectedSectorId);
     const playerSquads = getStationedSquads(state, sec.id, 'PLAYER');
     const enemySquads = getStationedSquads(state, sec.id, 'ENEMY');
     const inTransitOut = state.squads.filter(
@@ -309,7 +326,7 @@ export class BunkerHud {
             <span class="row-label">DEPLOY:</span>
             ${sec.connections
               .map((targetId) => {
-                const target = state.sectors[targetId];
+                const target = getSector(state, targetId);
                 return `
                   <button
                     class="mini-btn"
@@ -421,8 +438,8 @@ export class BunkerHud {
     if (!alert) {
       this.criticalAlert.className = 'critical-alert nominal';
       this.criticalAlert.innerHTML = `
-        <span>ALERT STATUS: NOMINAL // MONITORING 5 SECTORS</span>
-        <span style="font-size:10px;color:var(--green-dim)">HOTKEYS: [1-5] [SPACE] [Q/W/E]</span>
+        <span>ALERT STATUS: NOMINAL // MONITORING ${state.sectorOrder.length} SECTORS</span>
+        <span style="font-size:10px;color:var(--green-dim)">HOTKEYS: [1-${state.sectorOrder.length}] [SPACE] [Q/W/E]</span>
       `;
       return;
     }
@@ -467,19 +484,28 @@ export class BunkerHud {
     let detail = 'HOVER A BLUEPRINT TO INSPECT SCHEMATIC';
 
     if (bp && bp in BUILDINGS) {
-      const cfg = BUILDINGS[bp as BuildingType];
+      const bType = bp as BuildingType;
+      const cfg = BUILDINGS[bType];
+      const cost = getEffectiveBuildingCost(state, bType);
       title = cfg.name.toUpperCase();
       badge = cfg.powerDelta >= 0 ? `+${cfg.powerDelta} MW` : `${cfg.powerDelta} MW`;
-      detail = `$${cfg.cost} · ${cfg.buildTime}s · ${cfg.description}`;
+      detail = `$${cost} · ${cfg.buildTime}s · ${cfg.description}`;
     } else if (bp && bp in UNITS) {
-      const cfg = UNITS[bp as UnitType];
+      const uType = bp as UnitType;
+      const cfg = UNITS[uType];
+      const hp =
+        uType === 'LIGHT_TANK' && hasPerk(state, 'REINFORCED_HULLS')
+          ? Math.round(cfg.maxHp * 1.25)
+          : cfg.maxHp;
       title = cfg.name.toUpperCase();
-      badge = `${cfg.maxHp} HP · ${cfg.hopTime}s/HOP`;
+      badge = `${hp} HP · ${cfg.hopTime}s/HOP`;
       detail = cfg.description;
     } else if (bp && bp in SUPPORT_POWERS) {
-      const cfg = SUPPORT_POWERS[bp as SupportPowerType];
+      const pType = bp as SupportPowerType;
+      const cfg = SUPPORT_POWERS[pType];
+      const cd = getEffectiveSupportCooldown(state, pType);
       title = cfg.name.toUpperCase();
-      badge = `${cfg.cost === 0 ? 'FREE' : `$${cfg.cost}`} · ${cfg.cooldown}s CHG`;
+      badge = `${cfg.cost === 0 ? 'FREE' : `$${cfg.cost}`} · ${cd}s CHG`;
       detail = cfg.description;
     }
 
@@ -512,13 +538,14 @@ export class BunkerHud {
   private renderEvaCards(state: GameState): void {
     if (state.activeTab === 'BUILD') {
       const activeItem = state.buildingQueue[0];
-      const selectedSec = state.sectors[state.selectedSectorId];
+      const selectedSec = getSector(state, state.selectedSectorId);
       const secDefUsed =
         getSectorDefenses(state, selectedSec.id, 'PLAYER').length +
         getQueuedDefenseCount(state, selectedSec.id);
 
       this.evaCards.innerHTML = BUILDING_ORDER.map((id) => {
         const cfg = BUILDINGS[id];
+        const cost = getEffectiveBuildingCost(state, id);
         const owned = state.buildings[id];
         const queuedCount = state.buildingQueue.filter((q) => q.itemType === id).length;
         const isBuilding = activeItem?.itemType === id;
@@ -549,7 +576,7 @@ export class BunkerHud {
               </div>
             </div>
             <div class="bp-stats">
-              <span>$${cfg.cost}</span>
+              <span>$${cost}</span>
               <span>${cfg.buildTime}s${state.lowPower ? ' (2x SLOW)' : ''}</span>
               <span style="color:${cfg.powerDelta >= 0 ? 'var(--green)' : 'var(--amber)'}">
                 ${cfg.powerDelta >= 0 ? `+${cfg.powerDelta}` : cfg.powerDelta} MW
@@ -574,6 +601,11 @@ export class BunkerHud {
       const activeItem = state.unitQueue[0];
       this.evaCards.innerHTML = UNIT_ORDER.map((id) => {
         const cfg = UNITS[id];
+        const buildTime = getEffectiveUnitBuildTime(state, id);
+        const hp =
+          id === 'LIGHT_TANK' && hasPerk(state, 'REINFORCED_HULLS')
+            ? Math.round(cfg.maxHp * 1.25)
+            : cfg.maxHp;
         const unlocked = isUnitUnlocked(state, id);
         const queuedCount = state.unitQueue.filter((q) => q.itemType === id).length;
         const isTraining = activeItem?.itemType === id;
@@ -598,8 +630,8 @@ export class BunkerHud {
             </div>
             <div class="bp-stats">
               <span>$${cfg.cost}</span>
-              <span>${cfg.buildTime}s</span>
-              <span>${cfg.maxHp} HP</span>
+              <span>${buildTime}s</span>
+              <span>${hp} HP</span>
               <span>${cfg.hopTime}s/HOP</span>
             </div>
             <div class="bp-desc">${escapeHtml(cfg.description)}</div>
@@ -618,6 +650,7 @@ export class BunkerHud {
     // OPS tab (AIRSTRIKE + ION_CANNON)
     this.evaCards.innerHTML = SUPPORT_POWER_ORDER.map((id) => {
       const cfg = SUPPORT_POWERS[id];
+      const maxCd = getEffectiveSupportCooldown(state, id);
       const isIon = id === 'ION_CANNON';
       const unlocked = isSupportPowerUnlocked(state, id);
       const cd = state.supportCooldowns[id];
@@ -626,7 +659,7 @@ export class BunkerHud {
       const chargePaused = Boolean(cfg.pausesOnLowPower && state.lowPower && cd > 0);
       const ready = unlocked && cd === 0 && canAfford;
       const isDisabled = !ready && !isArmed;
-      const cdPct = unlocked && cd > 0 ? Math.round(((cfg.cooldown - cd) / cfg.cooldown) * 100) : unlocked ? 100 : 0;
+      const cdPct = unlocked && cd > 0 ? Math.round(((maxCd - cd) / Math.max(1, maxCd)) * 100) : unlocked ? 100 : 0;
 
       const statusLabel = !unlocked
         ? 'LOCKED'
@@ -675,7 +708,7 @@ export class BunkerHud {
           </div>
           <div class="bp-stats">
             <span>${cfg.cost === 0 ? 'FREE' : `$${cfg.cost}`}</span>
-            <span>${cfg.cooldown}s CHARGE</span>
+            <span>${maxCd}s CHARGE</span>
             <span>${cfg.damage} DMG</span>
           </div>
           <div class="bp-desc">${escapeHtml(cfg.description)}</div>
@@ -689,44 +722,5 @@ export class BunkerHud {
         </button>
       `;
     }).join('');
-  }
-
-  private renderOutcomeModal(state: GameState): void {
-    if (state.outcome === this.lastOutcome) return;
-    this.lastOutcome = state.outcome;
-
-    if (state.outcome === 'ONGOING') {
-      this.outcomeModal.classList.add('hidden');
-      this.outcomeModal.innerHTML = '';
-      return;
-    }
-
-    const isVictory = state.outcome === 'VICTORY';
-    this.outcomeModal.classList.remove('hidden');
-    this.outcomeModal.innerHTML = `
-      <div class="outcome-box ${isVictory ? '' : 'defeat'}">
-        <div class="outcome-title">
-          ${isVictory ? 'MISSION ACCOMPLISHED' : 'COMMAND HQ LOST // DEFEAT'}
-        </div>
-        <div style="font-size:12px;color:var(--text-main);line-height:1.45">
-          ${
-            isVictory
-              ? 'Hostile Command HQ at SEC-05 has been captured and pacified. Theatre control confirmed.'
-              : 'Hostile forces have overrun Player HQ at SEC-01. Tactical uplink terminated.'
-          }
-        </div>
-        <div class="outcome-stats">
-          <div class="stat-pair"><span class="stat-k">MISSION TIME</span><span class="stat-v">${formatTickTime(state.tickCount)}</span></div>
-          <div class="stat-pair"><span class="stat-k">SECTORS CAPTURED</span><span class="stat-v">${state.stats.sectorsCaptured}</span></div>
-          <div class="stat-pair"><span class="stat-k">SQUADS TRAINED</span><span class="stat-v">${state.stats.playerUnitsBuilt}</span></div>
-          <div class="stat-pair"><span class="stat-k">SQUADS LOST</span><span class="stat-v">${state.stats.playerUnitsLost}</span></div>
-          <div class="stat-pair"><span class="stat-k">HOSTILES DESTROYED</span><span class="stat-v">${state.stats.enemyUnitsDestroyed}</span></div>
-          <div class="stat-pair"><span class="stat-k">AIRSTRIKES CALLED</span><span class="stat-v">${state.stats.airstrikesCalled}</span></div>
-        </div>
-        <button class="outcome-restart-btn" data-action="restart">
-          LAUNCH NEW OPERATION
-        </button>
-      </div>
-    `;
   }
 }

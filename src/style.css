@@ -1266,3 +1266,482 @@ button {
   0%, 100% { box-shadow: inset 0 0 0 rgba(255, 51, 51, 0); }
   50% { box-shadow: inset 0 0 18px rgba(255, 51, 51, 0.28); }
 }
+
+/* === CAMPAIGN MISSION BADGE & ACTIVE PERK STRIP === */
+.mission-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: rgba(51, 255, 102, 0.08);
+  border: 1px solid var(--border-bright);
+  white-space: nowrap;
+}
+
+.mission-num {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--amber);
+  letter-spacing: 0.08em;
+}
+
+.mission-op {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--green);
+  letter-spacing: 0.06em;
+}
+
+.perk-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px 8px;
+  background: #0c120e;
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.perk-strip.hidden {
+  display: none;
+}
+
+.perk-strip-label {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.08em;
+}
+
+.perk-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  color: #66f0ff;
+  background: rgba(102, 240, 255, 0.1);
+  border: 1px solid rgba(102, 240, 255, 0.45);
+  letter-spacing: 0.05em;
+}
+
+/* === COMMAND UPGRADE DRAFT & CAMPAIGN MODALS === */
+.outcome-box.draft-box {
+  width: min(760px, 94vw);
+}
+
+.outcome-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--amber);
+}
+
+.outcome-sub {
+  font-size: 12px;
+  color: var(--text-main);
+  line-height: 1.45;
+}
+
+.outcome-stats.compact {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.perk-draft-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.perk-draft-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px;
+  text-align: left;
+  background: #0c120e;
+  border: 1px solid var(--border-bright);
+  color: var(--text-main);
+  transition: border-color 0.14s, background 0.14s, transform 0.14s, box-shadow 0.14s;
+}
+
+.perk-draft-card:hover {
+  border-color: var(--green);
+  background: #132017;
+  transform: translateY(-2px);
+  box-shadow: 0 0 18px rgba(51, 255, 102, 0.22);
+}
+
+.perk-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.perk-cat {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.perk-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  color: #66f0ff;
+  border: 1px solid rgba(102, 240, 255, 0.45);
+  background: rgba(102, 240, 255, 0.08);
+}
+
+.perk-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--green);
+  letter-spacing: 0.06em;
+}
+
+.perk-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-main);
+  flex: 1 1 auto;
+}
+
+.perk-pick-cta {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--amber);
+  text-align: center;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-dim);
+}
+
+.perk-draft-card:hover .perk-pick-cta {
+  color: var(--green);
+}
+
+.campaign-perks-recap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #0a0e0b;
+  border: 1px solid var(--border-dim);
+}
+
+.perk-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.perk-chip {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  color: #66f0ff;
+  border: 1px solid rgba(102, 240, 255, 0.5);
+  background: rgba(102, 240, 255, 0.1);
+}
+
+.outcome-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.outcome-secondary-btn {
+  width: 100%;
+  padding: 11px 14px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  background: #111412;
+  color: var(--amber);
+  border: 1px solid var(--amber);
+  transition: background 0.14s, color 0.14s;
+}
+
+.outcome-secondary-btn:hover {
+  background: var(--amber);
+  color: #0a0a0a;
+}
+
+/* === FULL-SCREEN CRT CUTSCENE PLAYER === */
+.cutscene-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(3, 6, 4, 0.94);
+  backdrop-filter: blur(3px);
+  padding: 18px;
+}
+
+.cutscene-overlay.hidden {
+  display: none;
+}
+
+.cutscene-frame {
+  width: min(820px, 95vw);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  background: #0b100c;
+  border: 2px solid var(--green);
+  box-shadow: 0 0 42px rgba(51, 255, 102, 0.2);
+  overflow: hidden;
+}
+
+.cutscene-overlay.cs-HOSTILE .cutscene-frame {
+  border-color: var(--red);
+  box-shadow: 0 0 42px rgba(255, 51, 51, 0.24);
+}
+
+.cutscene-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #080d09;
+  border-bottom: 1px solid var(--border-bright);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--green);
+}
+
+.cutscene-overlay.cs-HOSTILE .cutscene-topbar {
+  color: var(--red);
+}
+
+.cutscene-header-left,
+.cutscene-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cutscene-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.cutscene-skip-btn {
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--amber);
+  background: transparent;
+  border: 1px solid rgba(255, 176, 0, 0.55);
+}
+
+.cutscene-skip-btn:hover {
+  background: var(--amber);
+  color: #0a0a0a;
+}
+
+.cutscene-stage-wrap {
+  position: relative;
+  height: 300px;
+  background: #040906;
+  border-bottom: 1px solid var(--border-bright);
+  overflow: hidden;
+}
+
+.cutscene-media-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.cutscene-canvas,
+.cutscene-media-video,
+.cutscene-media-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.cutscene-media-img {
+  filter: contrast(1.18) saturate(0.55) sepia(0.35) hue-rotate(72deg);
+  animation: ken-burns-pan 16s ease-in-out infinite alternate;
+}
+
+.cutscene-media-video {
+  filter: contrast(1.12) saturate(0.75);
+}
+
+.cutscene-media-tint {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.22) 0px,
+      rgba(0, 0, 0, 0.22) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(circle at center, rgba(51, 255, 102, 0.05) 0%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+.cutscene-title-overlay {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.cutscene-op-label {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--green);
+  text-shadow: 0 0 10px rgba(51, 255, 102, 0.45);
+  background: rgba(6, 10, 7, 0.78);
+  padding: 4px 10px;
+  border-left: 3px solid var(--green);
+}
+
+.cutscene-overlay.cs-HOSTILE .cutscene-op-label {
+  color: var(--red);
+  border-left-color: var(--red);
+}
+
+.cutscene-beat-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.beat-dot {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--green-dim);
+  background: transparent;
+}
+
+.beat-dot.active {
+  background: var(--green);
+  border-color: var(--green);
+  box-shadow: 0 0 8px var(--green);
+}
+
+.cutscene-dispatch {
+  display: flex;
+  gap: 14px;
+  padding: 14px 16px;
+  background: #0d130f;
+}
+
+.cutscene-portrait-box {
+  flex: 0 0 92px;
+  width: 92px;
+  height: 92px;
+  border: 1px solid var(--border-bright);
+  background: #050a06;
+  overflow: hidden;
+}
+
+.cutscene-portrait-canvas,
+.cutscene-portrait-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.cutscene-portrait-img {
+  filter: grayscale(1) contrast(1.25) sepia(0.45) hue-rotate(75deg);
+}
+
+.cutscene-overlay.cs-HOSTILE .cutscene-portrait-img {
+  filter: grayscale(1) contrast(1.25) sepia(0.6) hue-rotate(-45deg);
+}
+
+.cutscene-script-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cutscene-speaker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--border-dim);
+  padding-bottom: 5px;
+}
+
+.cutscene-speaker-id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--green);
+}
+
+.cutscene-overlay.cs-HOSTILE .cutscene-speaker-id {
+  color: var(--red);
+}
+
+.cutscene-overlay.cs-HOSTILE .wave-bar {
+  background: var(--red);
+}
+
+.cutscene-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #e4f7e8;
+  min-height: 46px;
+}
+
+.cutscene-overlay.cs-HOSTILE .cutscene-text {
+  color: #ffd9d9;
+}
+
+.cutscene-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.cutscene-hint {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  letter-spacing: 0.05em;
+}
+
+.cutscene-cta {
+  width: auto;
+  min-width: 210px;
+  padding: 8px 16px;
+}
+
+@keyframes ken-burns-pan {
+  0% { transform: scale(1.0) translate(0, 0); }
+  100% { transform: scale(1.1) translate(-2%, -1.5%); }
+}

@@ -1,4 +1,4 @@
-import { getSectorDefenses, getStationedSquads, isDefenseOffline } from '../sim/engine';
+import { getSector, getSectorDefenses, getStationedSquads, isDefenseOffline } from '../sim/engine';
 import type {
   CombatFaction,
   DefenseEmplacement,
@@ -98,6 +98,10 @@ const SECTOR_COORDS: Record<SectorId, string> = {
   'SEC-03': '34.22N 118.21W',
   'SEC-04': '34.11N 118.19W',
   'SEC-05': '34.20N 117.96W',
+  'SEC-06': '34.08N 117.88W',
+  'SEC-07': '34.28N 117.74W',
+  'SEC-08': '34.12N 117.72W',
+  'SEC-09': '34.20N 117.55W',
 };
 
 export class SkirmishViewportRenderer {
@@ -534,7 +538,7 @@ export class SkirmishViewportRenderer {
 
   public render(state: GameState, dt: number): void {
     this.elapsed += dt;
-    const sec = state.sectors[state.selectedSectorId];
+    const sec = getSector(state, state.selectedSectorId);
 
     if (this.lastSectorId !== sec.id) {
       this.lastSectorId = sec.id;
@@ -1226,7 +1230,7 @@ export class SkirmishViewportRenderer {
     hostileCount: number,
     defenseCount: number
   ): void {
-    const sec = state.sectors[state.selectedSectorId];
+    const sec = getSector(state, state.selectedSectorId);
     ctx.save();
 
     // Corner framing ticks
