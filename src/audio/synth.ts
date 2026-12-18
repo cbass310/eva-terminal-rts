@@ -303,10 +303,53 @@ export class TacticalAudio {
     });
   }
 
+  public playRadioSquelch(opening: boolean): void {
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    // Short filtered radio static burst
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(3.2, now);
+    bp.frequency.setValueAtTime(opening ? 2200 : 1650, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.06, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+
+    src.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.07);
+
+    // Classic military PTT carrier chirp
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(opening ? 980 : 720, now + 0.025);
+    osc.frequency.exponentialRampToValueAtTime(opening ? 1320 : 540, now + 0.065);
+    oGain.gain.setValueAtTime(0.045, now + 0.025);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+    osc.connect(oGain);
+    oGain.connect(ctx.destination);
+    osc.start(now + 0.025);
+    osc.stop(now + 0.08);
+  }
+
   public handleVisualEvent(event: VisualEvent): void {
     switch (event.type) {
       case 'LASER':
         this.playLaserBurst(event.intensity ?? 1);
+        break;
+      case 'COMBAT_HIT':
+        if (event.unitType === 'LIGHT_TANK') {
+          this.playExplosion(0.65);
+        }
         break;
       case 'AIRSTRIKE':
         this.playAirstrike();
@@ -323,7 +366,7 @@ export class TacticalAudio {
       case 'LOW_POWER_ALERT':
         this.playLowPowerAlarm();
         break;
-      case 'CAPTURE':
+      case 'SECTOR_CAPTURED':
         this.playCapture(event.faction === 'PLAYER');
         break;
       case 'DEPLOY':

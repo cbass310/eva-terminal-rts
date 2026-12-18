@@ -517,6 +517,10 @@ button {
 }
 
 /* === ZONE 3: CENTER COMMS & COMBAT FEED === */
+.comms-zone {
+  position: relative;
+}
+
 .critical-alert {
   flex: 0 0 auto;
   display: flex;
@@ -923,6 +927,247 @@ button {
   color: #33ff66;
   border-color: #33ff66;
   box-shadow: 0 0 14px rgba(51, 255, 102, 0.35);
+}
+
+/* === LIVE 2D SKIRMISH VIEWPORT === */
+.skirmish-panel {
+  flex: 0 0 268px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-bright);
+  background: #060b07;
+  overflow: hidden;
+}
+
+.skirmish-header {
+  background: #0b110d;
+}
+
+.skirmish-canvas-wrap {
+  flex: 0 0 240px;
+  height: 240px;
+  position: relative;
+  overflow: hidden;
+  background: #050a06;
+}
+
+#skirmish-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* === CRT INCOMING TRANSMISSION BRIEFING BOX === */
+.briefing-box {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 276px;
+  z-index: 30;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(14px) scale(0.98);
+  transition: opacity 0.2s ease, transform 0.22s ease;
+}
+
+.briefing-box.open {
+  pointer-events: auto;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.briefing-frame {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 8px 10px;
+  background: rgba(10, 15, 11, 0.96);
+  border: 1px solid var(--green);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.8), inset 0 0 18px rgba(51, 255, 102, 0.12);
+  cursor: pointer;
+}
+
+.briefing-box.speaker-HOSTILE .briefing-frame {
+  border-color: var(--red);
+  background: rgba(18, 9, 9, 0.96);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.85), inset 0 0 18px rgba(255, 51, 51, 0.14);
+}
+
+.briefing-box.speaker-PILOT .briefing-frame {
+  border-color: var(--amber);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.85), inset 0 0 18px rgba(255, 176, 0, 0.14);
+}
+
+.briefing-portrait-wrap {
+  flex: 0 0 76px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.briefing-portrait {
+  width: 76px;
+  height: 76px;
+  display: block;
+  border: 1px solid var(--border-bright);
+  background: #050a06;
+}
+
+.briefing-box.speaker-HOSTILE .briefing-portrait {
+  border-color: rgba(255, 51, 51, 0.6);
+}
+
+.briefing-box.speaker-PILOT .briefing-portrait {
+  border-color: rgba(255, 176, 0, 0.65);
+}
+
+.briefing-sig {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--green);
+}
+
+.briefing-box.speaker-HOSTILE .briefing-sig {
+  color: var(--red);
+}
+
+.briefing-box.speaker-PILOT .briefing-sig {
+  color: var(--amber);
+}
+
+.sig-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 8px;
+}
+
+.sig-bars i {
+  display: block;
+  width: 3px;
+  background: currentColor;
+}
+
+.sig-bars i:nth-child(1) { height: 3px; }
+.sig-bars i:nth-child(2) { height: 5px; }
+.sig-bars i:nth-child(3) { height: 7px; }
+.sig-bars i:nth-child(4) { height: 8px; opacity: 0.7; }
+
+.briefing-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.briefing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-dim);
+  padding-bottom: 4px;
+}
+
+.briefing-id {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--green);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.briefing-box.speaker-HOSTILE .briefing-id {
+  color: var(--red);
+}
+
+.briefing-box.speaker-PILOT .briefing-id {
+  color: var(--amber);
+}
+
+.briefing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+  flex-shrink: 0;
+}
+
+.briefing-sep {
+  opacity: 0.5;
+}
+
+.briefing-wave {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+}
+
+.wave-bar {
+  width: 2px;
+  height: 2px;
+  background: var(--green);
+  transition: height 0.06s linear;
+}
+
+.briefing-box.speaker-HOSTILE .wave-bar {
+  background: var(--red);
+}
+
+.briefing-box.speaker-PILOT .wave-bar {
+  background: var(--amber);
+}
+
+.briefing-text {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #e4f5e7;
+  min-height: 30px;
+}
+
+.briefing-box.speaker-HOSTILE .briefing-text {
+  color: #ffd6d6;
+}
+
+.tw-cursor {
+  display: inline-block;
+  margin-left: 2px;
+  color: var(--green);
+  animation: blink-cursor 0.7s step-end infinite;
+}
+
+.briefing-box.speaker-HOSTILE .tw-cursor {
+  color: var(--red);
+}
+
+.briefing-box.speaker-PILOT .tw-cursor {
+  color: var(--amber);
+}
+
+.briefing-foot {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+@keyframes blink-cursor {
+  50% { opacity: 0; }
 }
 
 /* Custom slim scrollbars */

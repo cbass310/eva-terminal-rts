@@ -74,9 +74,10 @@ export interface QueueItem {
 
 export type VisualEventType =
   | 'LASER'
+  | 'COMBAT_HIT'
   | 'EXPLOSION'
   | 'AIRSTRIKE'
-  | 'CAPTURE'
+  | 'SECTOR_CAPTURED'
   | 'BUILD_COMPLETE'
   | 'UNIT_READY'
   | 'LOW_POWER_ALERT'
@@ -89,8 +90,22 @@ export interface VisualEvent {
   sectorId: SectorId;
   fromSectorId?: SectorId;
   faction?: Faction;
+  unitType?: UnitType;
   intensity?: number;
   label?: string;
+}
+
+export type TransmissionSpeaker = 'FRIENDLY' | 'HOSTILE' | 'EVA' | 'PILOT';
+
+export interface TransmissionEvent {
+  id: string;
+  tick: number;
+  speaker: TransmissionSpeaker;
+  callsign: string;
+  title: string;
+  message: string;
+  urgent?: boolean;
+  sticky?: boolean;
 }
 
 export type LogSeverity = 'INFO' | 'COMBAT' | 'WARNING' | 'CRITICAL' | 'SUCCESS';
@@ -216,6 +231,7 @@ export interface GameState {
   hoveredBlueprint: BlueprintId | null;
   activeTab: EvaTab;
   visualEvents: VisualEvent[];
+  transmissions: TransmissionEvent[];
   log: LogEntry[];
   criticalAlert: CriticalAlert | null;
   activeBattles: Partial<Record<SectorId, ActiveBattleTracker>>;
@@ -224,4 +240,5 @@ export interface GameState {
   nextId: number;
   insufficientFundsWarnedTick: number;
   lowPowerWarned: boolean;
+  firstContactTriggered: boolean;
 }

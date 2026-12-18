@@ -264,16 +264,26 @@ export class TacticalCanvasRenderer {
         });
         break;
       }
-      case 'CAPTURE': {
+      case 'SECTOR_CAPTURED': {
         const col = event.faction ? FACTION_COLORS[event.faction] : '#33FF66';
-        this.shockwaves.push({
-          x: pos.x,
-          y: pos.y,
-          maxRadius: 56,
-          color: col,
-          life: 0,
-          maxLife: 0.8,
-        });
+        this.shockwaves.push(
+          {
+            x: pos.x,
+            y: pos.y,
+            maxRadius: 68,
+            color: col,
+            life: 0,
+            maxLife: 0.9,
+          },
+          {
+            x: pos.x,
+            y: pos.y,
+            maxRadius: 46,
+            color: '#FFFFFF',
+            life: 0,
+            maxLife: 0.52,
+          }
+        );
         break;
       }
       case 'BUILD_COMPLETE':
@@ -501,31 +511,48 @@ export class TacticalCanvasRenderer {
       const angle = Math.atan2(to.y - from.y, to.x - from.x);
 
       const color = sq.owner === 'PLAYER' ? '#33FF66' : '#FF3333';
+      const trailFrac = Math.max(0, frac - 0.14);
+      const tx = from.x + (to.x - from.x) * trailFrac;
+      const ty = from.y + (to.y - from.y) * trailFrac;
 
       ctx.save();
+      // Glowing corridor progress streak behind chevron
+      const trailGrad = ctx.createLinearGradient(tx, ty, x, y);
+      trailGrad.addColorStop(0, `${color}00`);
+      trailGrad.addColorStop(1, `${color}CC`);
+      ctx.strokeStyle = trailGrad;
+      ctx.lineWidth = sq.type === 'LIGHT_TANK' ? 3 : 2;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+
+      // Animated double-chevron transit pip
       ctx.translate(x, y);
       ctx.rotate(angle);
-
       ctx.shadowColor = color;
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = color;
       ctx.fillStyle = color;
+      const scale = sq.type === 'LIGHT_TANK' ? 1.25 : sq.type === 'ROCKET_SQUAD' ? 1.05 : 0.92;
 
-      if (sq.type === 'LIGHT_TANK') {
-        ctx.fillRect(-6, -4, 12, 8);
-        ctx.fillRect(4, -1.5, 5, 3);
-      } else if (sq.type === 'ROCKET_SQUAD') {
-        ctx.beginPath();
-        ctx.moveTo(7, 0);
-        ctx.lineTo(-5, -5);
-        ctx.lineTo(-2, 0);
-        ctx.lineTo(-5, 5);
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      // Leading solid chevron
+      ctx.beginPath();
+      ctx.moveTo(7 * scale, 0);
+      ctx.lineTo(-2 * scale, -5 * scale);
+      ctx.lineTo(1 * scale, 0);
+      ctx.lineTo(-2 * scale, 5 * scale);
+      ctx.closePath();
+      ctx.fill();
+
+      // Trailing echo chevron
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-3 * scale, -4.5 * scale);
+      ctx.lineTo(1.5 * scale, 0);
+      ctx.lineTo(-3 * scale, 4.5 * scale);
+      ctx.stroke();
 
       ctx.restore();
     }
@@ -551,14 +578,36 @@ export class TacticalCanvasRenderer {
       ctx.arc(pos.x, pos.y, baseR * 2.0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Combat pulsing ring
+      // Contested crimson pulse ring + rotating warning arcs
       if (sec.inCombat) {
-        const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 10);
-        ctx.strokeStyle = `rgba(255, 51, 51, ${0.45 + pulse * 0.5})`;
-        ctx.lineWidth = 2.5;
+        const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 9);
+        const waveR = baseR + 6 + ((this.elapsed * 26) % 18);
+        const waveAlpha = Math.max(0, 1 - (waveR - baseR - 6) / 18);
+
+        ctx.strokeStyle = `rgba(255, 51, 51, ${0.5 + pulse * 0.48})`;
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, baseR + 7 + pulse * 5, 0, Math.PI * 2);
+        ctx.arc(pos.x, pos.y, baseR + 6 + pulse * 4, 0, Math.PI * 2);
         ctx.stroke();
+
+        // Secondary expanding crimson threat ripple
+        ctx.strokeStyle = `rgba(255, 51, 51, ${waveAlpha * 0.65})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, waveR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Rotating dashed danger halo
+        ctx.save();
+        ctx.translate(pos.x, pos.y);
+        ctx.rotate(this.elapsed * 1.6);
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = 'rgba(255, 176, 0, 0.7)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, baseR + 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
 
       // Selection bracket corners

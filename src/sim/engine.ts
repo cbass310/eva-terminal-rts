@@ -31,6 +31,8 @@ import type {
   Squad,
   SquadStance,
   SupportPowerType,
+  TransmissionEvent,
+  TransmissionSpeaker,
   UnitType,
   VisualEvent,
   VisualEventType,
@@ -94,6 +96,33 @@ export function drainVisualEvents(state: GameState): VisualEvent[] {
   return drained;
 }
 
+export function emitTransmission(
+  state: GameState,
+  speaker: TransmissionSpeaker,
+  callsign: string,
+  title: string,
+  message: string,
+  opts?: { urgent?: boolean; sticky?: boolean }
+): void {
+  state.transmissions.push({
+    id: allocId(state, 'tx'),
+    tick: state.tickCount,
+    speaker,
+    callsign,
+    title,
+    message,
+    urgent: opts?.urgent,
+    sticky: opts?.sticky,
+  });
+}
+
+export function drainTransmissions(state: GameState): TransmissionEvent[] {
+  if (state.transmissions.length === 0) return [];
+  const drained = state.transmissions.slice();
+  state.transmissions.length = 0;
+  return drained;
+}
+
 function createSquad(
   state: GameState,
   type: UnitType,
@@ -153,6 +182,14 @@ export function recalculatePowerAndEconomy(state: GameState): void {
       tick: state.tickCount,
       severity: 'CRITICAL',
     };
+    emitTransmission(
+      state,
+      'EVA',
+      'EVA-SYS',
+      'GRID OVERLOAD ALERT',
+      'Power capacity exceeded. Construction speed halved and satellite radar degraded. Build a Power Plant immediately.',
+      { urgent: true }
+    );
   } else if (!state.lowPower && wasLowPower) {
     state.lowPowerWarned = false;
     pushLog(
@@ -244,6 +281,7 @@ export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY):
     hoveredBlueprint: 'POWER_PLANT',
     activeTab: 'BUILD',
     visualEvents: [],
+    transmissions: [],
     log: [],
     criticalAlert: {
       message: START_OPERATION_PROMPT,
@@ -269,6 +307,7 @@ export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY):
     nextId: 0,
     insufficientFundsWarnedTick: -99,
     lowPowerWarned: false,
+    firstContactTriggered: false,
   };
 
   // Starting forces: Player 1 Infantry at SEC-01; Enemy 1 Infantry + 1 Rocket Squad at SEC-05
@@ -292,6 +331,14 @@ export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY):
     'INFO',
     'OBJECTIVE: CAPTURE HOSTILE HQ AT SEC-05. SECURE ORE FIELDS (SEC-02 / SEC-04) TO EXPAND CREDIT INCOME.',
     'SEC-02'
+  );
+
+  emitTransmission(
+    state,
+    'FRIENDLY',
+    'CMD-ACTUAL',
+    'MISSION BRIEFING',
+    'Commander, secure the Ore Fields at SEC-02 and SEC-04 before hostile armor locks down the Central Bridge.'
   );
 
   return state;
@@ -622,6 +669,14 @@ export function triggerSupportPower(
     faction: 'PLAYER',
     intensity: 1.6,
   });
+  emitTransmission(
+    state,
+    'PILOT',
+    'VALKYRIE-1',
+    'AIR SUPPORT INBOUND',
+    `Valkyrie-1 on approach to ${targetSectorId}. Clearing target grid.`,
+    { urgent: true }
+  );
 
   const hostiles = state.squads.filter(
     (s) => s.owner === 'ENEMY' && s.sectorId === targetSectorId && s.targetSectorId === null
@@ -852,6 +907,17 @@ function resolveCombat(state: GameState): void {
           `ENGAGEMENT INITIATED AT ${sectorId} (${sector.shortLabel}): ${playerSquads.length} FRIENDLY VS ${enemySquads.length} HOSTILE.`,
           sectorId
         );
+        if (!state.firstContactTriggered) {
+          state.firstContactTriggered = true;
+          emitTransmission(
+            state,
+            'HOSTILE',
+            'OVERLORD-6',
+            'INTERCEPTED CHANNEL',
+            `Your bunker sensors won't save you at ${sectorId}. Forward elements, crush their perimeter!`,
+            { urgent: true }
+          );
+        }
         if (sector.owner === 'PLAYER') {
           state.criticalAlert = {
             message: `SECTOR UNDER ATTACK: ${sectorId} (${sector.shortLabel})`,
@@ -877,6 +943,11 @@ function resolveCombat(state: GameState): void {
           dmg: (prev ? prev.dmg : 0) + rawDamage,
           lastAttacker: attacker,
         });
+        emitVisualEvent(state, 'COMBAT_HIT', sectorId, {
+          faction: attacker.owner,
+          unitType: attacker.type,
+          intensity: Math.max(0.7, rpsMult),
+        });
       };
 
       for (const p of playerSquads) queueAttack(p, enemySquads);
@@ -901,6 +972,7 @@ function resolveCombat(state: GameState): void {
           hit.lastAttacker.kills += 1;
           emitVisualEvent(state, 'EXPLOSION', sectorId, {
             faction: sq.owner,
+            unitType: sq.type,
             intensity: sq.type === 'LIGHT_TANK' ? 1.4 : 0.9,
           });
           if (sq.owner === 'ENEMY') {
@@ -980,7 +1052,7 @@ function resolveCaptures(state: GameState): void {
         sector.owner = controller;
         sector.captureProgress = 0;
         sector.capturingFaction = null;
-        emitVisualEvent(state, 'CAPTURE', sectorId, {
+        emitVisualEvent(state, 'SECTOR_CAPTURED', sectorId, {
           faction: controller,
           label: sectorId,
         });
@@ -1009,6 +1081,16 @@ function resolveCaptures(state: GameState): void {
               tick: state.tickCount,
               severity: 'CRITICAL',
             };
+            if (sectorId !== PLAYER_HQ_SECTOR) {
+              emitTransmission(
+                state,
+                'FRIENDLY',
+                'CMD-ACTUAL',
+                'SECTOR COMPROMISED',
+                `We lost ${sectorId} (${sector.shortLabel})! Regroup and retake that corridor before they starve our economy.`,
+                { urgent: true }
+              );
+            }
           }
         }
         recalculatePowerAndEconomy(state);
@@ -1190,6 +1272,14 @@ function checkWinLoss(state: GameState): void {
       tick: state.tickCount,
       severity: 'SUCCESS',
     };
+    emitTransmission(
+      state,
+      'FRIENDLY',
+      'CMD-ACTUAL',
+      'OPERATION COMPLETE',
+      'Hostile HQ SEC-05 has fallen. Outstanding command work — theatre is ours. Signing off.',
+      { urgent: true, sticky: true }
+    );
   } else if (state.sectors[PLAYER_HQ_SECTOR].owner === 'ENEMY') {
     state.outcome = 'DEFEAT';
     state.speed = 0;
@@ -1207,6 +1297,14 @@ function checkWinLoss(state: GameState): void {
       tick: state.tickCount,
       severity: 'CRITICAL',
     };
+    emitTransmission(
+      state,
+      'HOSTILE',
+      'OVERLORD-6',
+      'SIGNAL HIJACKED',
+      'Your Command HQ at SEC-01 is ash. Terminating your bunker uplink now.',
+      { urgent: true, sticky: true }
+    );
   }
 }
 
@@ -1228,6 +1326,13 @@ export function tick(state: GameState): void {
       state.supportCooldowns[key] -= 1;
       if (state.supportCooldowns[key] === 0) {
         pushLog(state, 'OPS', 'SUCCESS', `${SUPPORT_POWERS[key].name.toUpperCase()} READY FOR DEPLOYMENT.`);
+        emitTransmission(
+          state,
+          'PILOT',
+          'VALKYRIE-1',
+          'AIR SUPPORT READY',
+          'Valkyrie-1 rearmed and on station. Designate target grid when ready.'
+        );
       }
     }
   }

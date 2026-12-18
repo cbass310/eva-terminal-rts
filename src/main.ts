@@ -1,6 +1,7 @@
 import './style.css';
 import { TacticalAudio } from './audio/synth';
 import { HoloPreviewRenderer } from './render/holoPreview';
+import { SkirmishViewportRenderer } from './render/skirmishCanvas';
 import { TacticalCanvasRenderer } from './render/tacticalCanvas';
 import {
   beginTargetingPower,
@@ -9,6 +10,7 @@ import {
   cancelUnit,
   createInitialState,
   deploySquads,
+  drainTransmissions,
   drainVisualEvents,
   queueBuilding,
   queueUnit,
@@ -25,6 +27,7 @@ import {
   triggerSupportPower,
 } from './sim/engine';
 import type { GameState, SectorId, SquadStance } from './sim/types';
+import { BriefingController } from './ui/briefing';
 import { BunkerHud } from './ui/hud';
 
 const STANCE_CYCLE: SquadStance[] = ['ENGAGE', 'HOLD', 'RETREAT'];
@@ -40,12 +43,19 @@ function bootstrap(): void {
   window.addEventListener('keydown', unlockAudioOnce, { once: true });
 
   const canvasEl = document.getElementById('tactical-canvas') as HTMLCanvasElement | null;
+  const skirmishEl = document.getElementById('skirmish-canvas') as HTMLCanvasElement | null;
   const holoEl = document.getElementById('holo-container');
-  if (!canvasEl || !holoEl) {
-    throw new Error('Required canvas or hologram container elements not found.');
+  const briefingEl = document.getElementById('briefing-box');
+  if (!canvasEl || !skirmishEl || !holoEl || !briefingEl) {
+    throw new Error('Required canvas, skirmish, hologram, or briefing elements not found.');
   }
 
   const holo = new HoloPreviewRenderer(holoEl);
+  const skirmish = new SkirmishViewportRenderer(skirmishEl);
+  const briefing = new BriefingController(briefingEl, {
+    onOpen: () => audio.playRadioSquelch(true),
+    onClose: () => audio.playRadioSquelch(false),
+  });
   let hudDirty = true;
 
   const markDirty = () => {
@@ -56,7 +66,12 @@ function bootstrap(): void {
     const events = drainVisualEvents(state);
     for (const ev of events) {
       tactical.pushEvent(ev, state);
+      skirmish.pushEvent(ev, state);
       audio.handleVisualEvent(ev);
+    }
+    const transmissions = drainTransmissions(state);
+    for (const tx of transmissions) {
+      briefing.enqueue(tx);
     }
   };
 
@@ -123,6 +138,8 @@ function bootstrap(): void {
       audio.unlock();
       audio.playUiClick(700);
       state = resetMatch(state.difficulty);
+      briefing.reset();
+      processEvents();
       holo.setBlueprint(state.hoveredBlueprint);
       markDirty();
     },
@@ -297,7 +314,9 @@ function bootstrap(): void {
 
     const subTickRatio = state.speed > 0 ? Math.min(1, simAccumulator) : 0;
     tactical.render(state, dt, subTickRatio);
+    skirmish.render(state, dt);
     holo.render(dt, state.lowPower);
+    briefing.update(dt);
 
     if (hudDirty) {
       hud.render(state, audio.isMuted());
@@ -308,6 +327,7 @@ function bootstrap(): void {
   };
 
   hud.render(state, audio.isMuted());
+  processEvents();
   requestAnimationFrame(frame);
 }
 
