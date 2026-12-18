@@ -359,6 +359,15 @@ function bootstrap(): void {
       audio.playUiClick(580);
       openMainMenu();
     },
+    onMobileTabChange: () => {
+      audio.unlock();
+      audio.playUiClick(620);
+      requestAnimationFrame(() => {
+        tactical.resize();
+        skirmish.resize();
+        holo.resize();
+      });
+    },
     onSelectSector: (sectorId) => {
       audio.unlock();
       audio.playUiClick(640);
@@ -435,6 +444,9 @@ function bootstrap(): void {
         audio.playCancelClick();
       } else if (beginTargetingPower(state, power)) {
         audio.playUiClick(840);
+        if (window.innerWidth <= 900 && hud.getMobileTab() !== 'RADAR') {
+          hud.setMobileTab('RADAR', true);
+        }
       } else {
         audio.playCancelClick();
       }
@@ -447,6 +459,16 @@ function bootstrap(): void {
       markDirty();
     },
   });
+
+  const syncAllViewports = () => {
+    requestAnimationFrame(() => {
+      tactical.resize();
+      skirmish.resize();
+      holo.resize();
+    });
+  };
+  window.addEventListener('resize', syncAllViewports);
+  window.addEventListener('orientationchange', syncAllViewports);
 
   // Restore any existing Supabase auth session & listen for changes
   void getCurrentProfile().then((profile) => {

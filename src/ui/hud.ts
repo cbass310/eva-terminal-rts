@@ -37,6 +37,8 @@ import type {
   UnitType,
 } from '../sim/types';
 
+export type MobileTab = 'RADAR' | 'COMMS' | 'EVA';
+
 export interface HudActions {
   onSetSpeed: (speed: GameSpeed) => void;
   onTogglePause: () => void;
@@ -44,6 +46,7 @@ export interface HudActions {
   onToggleMute: () => void;
   onRestart: () => void;
   onOpenMenu: () => void;
+  onMobileTabChange?: (tab: MobileTab) => void;
   onSelectSector: (sectorId: SectorId) => void;
   onSetSectorStance: (sectorId: SectorId, stance: SquadStance) => void;
   onCycleSquadStance: (squadId: string) => void;
@@ -68,6 +71,8 @@ function escapeHtml(str: string): string {
 
 export class BunkerHud {
   private topBar: HTMLElement;
+  private bunkerGrid: HTMLElement;
+  private mobileNav: HTMLElement;
   private sectorControls: HTMLElement;
   private criticalAlert: HTMLElement;
   private commsFeed: HTMLElement;
@@ -79,10 +84,16 @@ export class BunkerHud {
 
   private lastLogHeadId = '';
   private lastLogLength = -1;
+  private mobileTab: MobileTab = 'RADAR';
+  private commsUnreadAlert = false;
+  private lastCriticalAlertSignature = '';
+  private hadContestedSectors = false;
 
   constructor(actions: HudActions) {
     this.actions = actions;
     this.topBar = this.mustGet('top-bar');
+    this.bunkerGrid = this.mustGet('bunker-grid');
+    this.mobileNav = this.mustGet('mobile-nav');
     this.sectorControls = this.mustGet('sector-controls');
     this.criticalAlert = this.mustGet('critical-alert');
     this.commsFeed = this.mustGet('comms-feed');
@@ -91,7 +102,25 @@ export class BunkerHud {
     this.perkStrip = this.mustGet('perk-strip');
     this.evaCards = this.mustGet('eva-cards');
 
+    this.bunkerGrid.dataset.mobileTab = this.mobileTab;
     this.bindDelegatedEvents();
+  }
+
+  public getMobileTab(): MobileTab {
+    return this.mobileTab;
+  }
+
+  public setMobileTab(tab: MobileTab, notify = true): void {
+    const changed = this.mobileTab !== tab;
+    this.mobileTab = tab;
+    this.bunkerGrid.dataset.mobileTab = tab;
+    if (tab === 'COMMS') {
+      this.commsUnreadAlert = false;
+    }
+    this.renderMobileNav();
+    if (changed && notify) {
+      this.actions.onMobileTabChange?.(tab);
+    }
   }
 
   private mustGet(id: string): HTMLElement {
@@ -101,6 +130,12 @@ export class BunkerHud {
   }
 
   private bindDelegatedEvents(): void {
+    this.mobileNav.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-mobile-nav]');
+      if (!btn?.dataset.mobileNav) return;
+      this.setMobileTab(btn.dataset.mobileNav as MobileTab, true);
+    });
+
     this.topBar.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
       if (!btn) return;
@@ -137,6 +172,9 @@ export class BunkerHud {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-focus]');
       if (btn?.dataset.focus) {
         this.actions.onSelectSector(btn.dataset.focus as SectorId);
+        if (window.innerWidth <= 900) {
+          this.setMobileTab('RADAR', true);
+        }
       }
     });
 
@@ -144,6 +182,9 @@ export class BunkerHud {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-focus]');
       if (btn?.dataset.focus) {
         this.actions.onSelectSector(btn.dataset.focus as SectorId);
+        if (window.innerWidth <= 900) {
+          this.setMobileTab('RADAR', true);
+        }
       }
     });
 
@@ -155,14 +196,37 @@ export class BunkerHud {
     });
 
     this.evaCards.addEventListener('click', (e) => {
-      const card = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-bp]');
-      if (!card || card.disabled || card.classList.contains('locked')) return;
+      const cancelBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-cancel-bp]');
+      if (cancelBtn?.dataset.cancelBp) {
+        e.stopPropagation();
+        const kind = cancelBtn.dataset.cancelKind;
+        const bp = cancelBtn.dataset.cancelBp;
+        if (kind === 'BUILDING') this.actions.onCancelBuilding(bp as BuildingType);
+        else if (kind === 'UNIT') this.actions.onCancelUnit(bp as UnitType);
+        return;
+      }
+
+      const card = (e.target as HTMLElement).closest<HTMLElement>('[data-bp]');
+      if (!card || card.getAttribute('aria-disabled') === 'true' || card.classList.contains('locked')) {
+        return;
+      }
       const kind = card.dataset.kind;
       const bp = card.dataset.bp;
       if (!bp) return;
       if (kind === 'BUILDING') this.actions.onQueueBuilding(bp as BuildingType);
       else if (kind === 'UNIT') this.actions.onQueueUnit(bp as UnitType);
       else if (kind === 'OPS') this.actions.onArmPower(bp as SupportPowerType);
+    });
+
+    this.evaCards.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if ((e.target as HTMLElement).closest('[data-cancel-bp]')) return;
+      const card = (e.target as HTMLElement).closest<HTMLElement>('[data-bp]');
+      if (!card || card.getAttribute('aria-disabled') === 'true' || card.classList.contains('locked')) {
+        return;
+      }
+      e.preventDefault();
+      card.click();
     });
 
     this.evaCards.addEventListener('contextmenu', (e) => {
@@ -186,6 +250,7 @@ export class BunkerHud {
   }
 
   public render(state: GameState, isMuted: boolean, callsign?: string | null): void {
+    this.updateCommsBadgeState(state);
     this.renderTopBar(state, isMuted, callsign ?? null);
     this.renderSectorControls(state);
     this.renderCriticalAlert(state);
@@ -194,6 +259,58 @@ export class BunkerHud {
     this.renderEvaTabs(state);
     this.renderPerkStrip(state);
     this.renderEvaCards(state);
+    this.renderMobileNav(state);
+  }
+
+  private updateCommsBadgeState(state: GameState): void {
+    const contestedNow = state.sectorOrder.some((id) => getSector(state, id).inCombat);
+    const critSig =
+      state.criticalAlert && state.criticalAlert.severity === 'CRITICAL'
+        ? `${state.criticalAlert.tick}:${state.criticalAlert.message}`
+        : '';
+
+    const newCritical = critSig !== '' && critSig !== this.lastCriticalAlertSignature;
+    const newBattle = contestedNow && !this.hadContestedSectors;
+
+    this.lastCriticalAlertSignature = critSig;
+    this.hadContestedSectors = contestedNow;
+
+    if (this.mobileTab === 'COMMS') {
+      this.commsUnreadAlert = false;
+    } else if (newCritical || newBattle) {
+      this.commsUnreadAlert = true;
+    }
+  }
+
+  private renderMobileNav(state?: GameState): void {
+    const hasActiveCombat = state
+      ? state.sectorOrder.some((id) => getSector(state, id).inCombat)
+      : false;
+    const showCommsBadge =
+      this.mobileTab !== 'COMMS' && (this.commsUnreadAlert || hasActiveCombat);
+    const targetingActive = Boolean(state?.targetingPower);
+
+    const tabs: Array<{ id: MobileTab; label: string; badge?: boolean; armed?: boolean }> = [
+      { id: 'RADAR', label: 'RADAR', armed: targetingActive },
+      { id: 'COMMS', label: 'COMMS', badge: showCommsBadge },
+      { id: 'EVA', label: 'EVA' },
+    ];
+
+    this.mobileNav.innerHTML = tabs
+      .map(
+        (t) => `
+        <button
+          type="button"
+          class="mobile-nav-btn ${this.mobileTab === t.id ? 'active' : ''} ${t.armed ? 'armed' : ''}"
+          data-mobile-nav="${t.id}"
+          aria-pressed="${this.mobileTab === t.id}"
+        >
+          <span>[ ${t.label} ]</span>
+          ${t.badge ? '<span class="mobile-nav-badge" aria-label="Critical alert or active combat"></span>' : ''}
+        </button>
+      `
+      )
+      .join('');
   }
 
   private renderTopBar(state: GameState, isMuted: boolean, callsign: string | null): void {
@@ -217,26 +334,26 @@ export class BunkerHud {
     ).join('');
 
     const callsignBadge = callsign
-      ? `<span class="hud-callsign-badge" title="Signed in to Terminal Uplink as ${escapeHtml(callsign)}">${escapeHtml(callsign)}</span>`
+      ? `<span class="hud-callsign-badge top-desktop-only" title="Signed in to Terminal Uplink as ${escapeHtml(callsign)}">${escapeHtml(callsign)}</span>`
       : '';
 
     this.topBar.innerHTML = `
-      <div class="top-group">
-        <div class="brand-tag">
+      <div class="top-group top-group-left">
+        <div class="brand-tag top-desktop-only">
           <span class="brand-dot"></span>
           <span>EVA RTS</span>
         </div>
         ${callsignBadge}
-        <div class="mission-badge" title="${escapeHtml(state.campaign.missionName)}">
+        <div class="mission-badge top-desktop-only" title="${escapeHtml(state.campaign.missionName)}">
           <span class="mission-num">${modeTag}</span>
           <span class="mission-op">${escapeHtml(opShort)}</span>
         </div>
-        <div class="telemetry-pill" title="Available credits and net income per tick">
+        <div class="telemetry-pill top-credits-pill" title="Available credits and net income per tick">
           <span class="telemetry-label">CREDITS</span>
           <span class="telemetry-val">$${Math.floor(state.credits).toLocaleString()}</span>
           <span class="telemetry-sub">+$${state.incomePerTick}/s</span>
         </div>
-        <div class="power-box ${state.lowPower ? 'low-power' : ''}" title="Power grid load (used / capacity MW)">
+        <div class="power-box top-power-box ${state.lowPower ? 'low-power' : ''}" title="Power grid load (used / capacity MW)">
           <span class="telemetry-label">PWR</span>
           <div class="power-bar-track">
             <div class="power-bar-fill ${barClass}" style="width:${powerPct}%"></div>
@@ -248,26 +365,26 @@ export class BunkerHud {
         </div>
       </div>
 
-      <div class="top-group">
-        <div class="diff-group" role="group" aria-label="Difficulty">
+      <div class="top-group top-group-right">
+        <div class="diff-group top-desktop-only" role="group" aria-label="Difficulty">
           ${diffButtons}
         </div>
-        <div class="telemetry-pill" title="Elapsed mission time">
+        <div class="telemetry-pill top-timer-pill" title="Elapsed mission time">
           <span class="telemetry-label">T+</span>
           <span class="telemetry-val">${formatTickTime(state.tickCount)}</span>
         </div>
-        <div class="btn-group">
+        <div class="btn-group top-speed-group">
           <button class="term-btn ${state.speed === 0 ? 'amber-active' : ''}" data-action="pause" title="Pause / Resume [SPACE]">
             ${state.speed === 0 ? 'PAUSED' : 'II'}
           </button>
           <button class="term-btn ${state.speed === 1 ? 'active' : ''}" data-action="speed-1" title="Normal speed (1 tick/sec)">1x</button>
           <button class="term-btn ${state.speed === 2 ? 'active' : ''}" data-action="speed-2" title="Fast speed (2 ticks/sec)">2x</button>
         </div>
-        <div class="btn-group">
+        <div class="btn-group top-util-group">
           <button class="term-btn ${isMuted ? 'amber-active' : ''}" data-action="mute" title="Toggle procedural Web Audio SFX">
             ${isMuted ? 'MUTE' : 'SFX'}
           </button>
-          <button class="term-btn danger" data-action="restart" title="${state.mode === 'SKIRMISH' ? 'Restart current skirmish' : 'Restart full 3-mission campaign'}">RESET</button>
+          <button class="term-btn danger top-desktop-only" data-action="restart" title="${state.mode === 'SKIRMISH' ? 'Restart current skirmish' : 'Restart full 3-mission campaign'}">RESET</button>
           <button class="term-btn" data-action="menu" title="Return to Title Screen / Main Menu">MENU</button>
         </div>
       </div>
@@ -570,11 +687,14 @@ export class BunkerHud {
           : '';
 
         return `
-          <button
+          <div
+            role="button"
+            tabindex="0"
+            aria-disabled="${check.ok ? 'false' : 'true'}"
             class="blueprint-card ${isIon ? 'ion' : ''} ${check.ok ? '' : 'locked'}"
             data-kind="BUILDING"
             data-bp="${id}"
-            title="${check.ok ? `Left-click to queue ${cfg.name}; Right-click to cancel & refund` : `${check.reason ?? 'Unavailable'} (Right-click to cancel queued)`}"
+            title="${check.ok ? `Tap/click to queue ${cfg.name}; tap [ X ] or right-click to cancel & refund` : `${check.reason ?? 'Unavailable'} (Tap [ X ] or right-click to cancel queued)`}"
           >
             ${isBuilding ? `<div class="bp-progress-bg ${isIon ? 'ion' : ''}" style="width:${pct}%"></div>` : ''}
             <div class="bp-header">
@@ -596,11 +716,25 @@ export class BunkerHud {
             ${deployNote && check.ok ? `<div class="bp-deploy-note">${deployNote}</div>` : ''}
             ${!check.ok && check.reason ? `<div class="bp-lock-note">LOCKED // ${escapeHtml(check.reason)}</div>` : ''}
             ${
-              isBuilding
-                ? `<div class="bp-progress-bar"><div class="bp-progress-fill ${isIon ? 'ion' : ''}" style="width:${pct}%"></div></div>`
+              isBuilding || queuedCount > 0
+                ? `
+                  <div class="bp-progress-row">
+                    <div class="bp-progress-bar">
+                      <div class="bp-progress-fill ${isIon ? 'ion' : ''}" style="width:${isBuilding ? pct : 0}%"></div>
+                    </div>
+                    <button
+                      type="button"
+                      class="bp-cancel-btn"
+                      data-cancel-kind="BUILDING"
+                      data-cancel-bp="${id}"
+                      title="Cancel ${cfg.name} & refund"
+                      aria-label="Cancel ${cfg.name}"
+                    >[ X ]</button>
+                  </div>
+                `
                 : ''
             }
-          </button>
+          </div>
         `;
       }).join('');
       return;
@@ -624,11 +758,14 @@ export class BunkerHud {
         const reqName = BUILDINGS[cfg.requiresBuilding].shortName;
 
         return `
-          <button
+          <div
+            role="button"
+            tabindex="0"
+            aria-disabled="${unlocked ? 'false' : 'true'}"
             class="blueprint-card ${unlocked ? '' : 'locked'}"
             data-kind="UNIT"
             data-bp="${id}"
-            title="${unlocked ? `Left-click to train ${cfg.name}; Right-click to cancel & refund` : `Requires ${reqName}`}"
+            title="${unlocked ? `Tap/click to train ${cfg.name}; tap [ X ] or right-click to cancel & refund` : `Requires ${reqName}`}"
           >
             ${isTraining ? `<div class="bp-progress-bg" style="width:${pct}%"></div>` : ''}
             <div class="bp-header">
@@ -646,11 +783,25 @@ export class BunkerHud {
             <div class="bp-desc">${escapeHtml(cfg.description)}</div>
             ${!unlocked ? `<div class="bp-lock-note">LOCKED // BUILD ${reqName}</div>` : ''}
             ${
-              isTraining
-                ? `<div class="bp-progress-bar"><div class="bp-progress-fill" style="width:${pct}%"></div></div>`
+              isTraining || queuedCount > 0
+                ? `
+                  <div class="bp-progress-row">
+                    <div class="bp-progress-bar">
+                      <div class="bp-progress-fill" style="width:${isTraining ? pct : 0}%"></div>
+                    </div>
+                    <button
+                      type="button"
+                      class="bp-cancel-btn"
+                      data-cancel-kind="UNIT"
+                      data-cancel-bp="${id}"
+                      title="Cancel ${cfg.name} & refund"
+                      aria-label="Cancel ${cfg.name}"
+                    >[ X ]</button>
+                  </div>
+                `
                 : ''
             }
-          </button>
+          </div>
         `;
       }).join('');
       return;
@@ -699,12 +850,14 @@ export class BunkerHud {
       const reqLabel = cfg.requiresBuilding ? BUILDINGS[cfg.requiresBuilding].shortName : '';
 
       return `
-        <button
+        <div
+          role="button"
+          tabindex="${isDisabled ? '-1' : '0'}"
+          aria-disabled="${isDisabled ? 'true' : 'false'}"
           class="blueprint-card ops ${isIon ? 'ion' : ''} ${isArmed ? 'armed' : ''} ${isDisabled ? 'locked' : ''}"
           data-kind="OPS"
           data-bp="${id}"
-          ${isDisabled ? 'disabled' : ''}
-          title="${ready ? 'Click to arm, then click target sector on tactical map' : !unlocked ? `Build ${reqLabel} first` : chargePaused ? 'Charging paused during LOW POWER' : cd > 0 ? `Charging (${cd}s remaining)` : `Requires $${cfg.cost} credits`}"
+          title="${ready ? 'Tap/click to arm, then tap target sector on tactical map' : !unlocked ? `Build ${reqLabel} first` : chargePaused ? 'Charging paused during LOW POWER' : cd > 0 ? `Charging (${cd}s remaining)` : `Requires $${cfg.cost} credits`}"
         >
           ${unlocked && cd > 0 ? `<div class="bp-progress-bg ${isIon ? 'ion' : 'cooldown'}" style="width:${cdPct}%"></div>` : ''}
           <div class="bp-header">
@@ -728,7 +881,7 @@ export class BunkerHud {
               ? `<div class="bp-progress-bar"><div class="bp-progress-fill ${isIon ? 'ion' : 'amber'}" style="width:${cdPct}%"></div></div>`
               : ''
           }
-        </button>
+        </div>
       `;
     }).join('');
   }

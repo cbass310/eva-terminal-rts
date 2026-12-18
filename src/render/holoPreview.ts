@@ -89,11 +89,17 @@ export class HoloPreviewRenderer {
 
   public resize(): void {
     if (!this.renderer) return;
-    const w = Math.max(120, this.container.clientWidth);
-    const h = Math.max(100, this.container.clientHeight);
+    const rect = this.container.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const w = Math.max(120, Math.floor(rect.width));
+    const h = Math.max(96, Math.floor(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(dpr);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = `${w}px`;
+    this.renderer.domElement.style.height = `${h}px`;
   }
 
   private addWirePart(
@@ -287,6 +293,15 @@ export class HoloPreviewRenderer {
 
   public render(dt: number, lowPower: boolean): void {
     if (!this.renderer) return;
+    const rect = this.container.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const curW = Math.max(120, Math.floor(rect.width));
+    const curH = Math.max(96, Math.floor(rect.height));
+    const domW = parseInt(this.renderer.domElement.style.width || '0', 10);
+    const domH = parseInt(this.renderer.domElement.style.height || '0', 10);
+    if (domW !== curW || domH !== curH) {
+      this.resize();
+    }
     this.elapsed += dt;
     this.pivot.rotation.y += dt * 0.68;
     this.pivot.position.y = Math.sin(this.elapsed * 2.4) * 0.06;

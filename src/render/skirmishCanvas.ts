@@ -149,9 +149,16 @@ export class SkirmishViewportRenderer {
   public resize(): void {
     const parent = this.canvas.parentElement;
     const rect = (parent ?? this.canvas).getBoundingClientRect();
-    this.width = Math.max(220, Math.floor(rect.width));
-    this.height = Math.max(160, Math.floor(rect.height));
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (rect.width < 10 || rect.height < 10) return;
+    const nextW = Math.max(200, Math.floor(rect.width));
+    const nextH = Math.max(150, Math.floor(rect.height));
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (nextW === this.width && nextH === this.height && nextDpr === this.dpr && this.canvas.width > 0) {
+      return;
+    }
+    this.width = nextW;
+    this.height = nextH;
+    this.dpr = nextDpr;
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
@@ -538,6 +545,12 @@ export class SkirmishViewportRenderer {
 
   public render(state: GameState, dt: number): void {
     this.elapsed += dt;
+    const parent = this.canvas.parentElement ?? this.canvas;
+    const rect = parent.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    if (Math.floor(rect.width) !== this.width || Math.floor(rect.height) !== this.height) {
+      this.resize();
+    }
     const sec = getSector(state, state.selectedSectorId);
 
     if (this.lastSectorId !== sec.id) {

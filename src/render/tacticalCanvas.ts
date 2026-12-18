@@ -99,9 +99,16 @@ export class TacticalCanvasRenderer {
   public resize(): void {
     const parent = this.canvas.parentElement;
     const rect = (parent ?? this.canvas).getBoundingClientRect();
-    this.width = Math.max(240, Math.floor(rect.width));
-    this.height = Math.max(200, Math.floor(rect.height));
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (rect.width < 10 || rect.height < 10) return;
+    const nextW = Math.max(200, Math.floor(rect.width));
+    const nextH = Math.max(160, Math.floor(rect.height));
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (nextW === this.width && nextH === this.height && nextDpr === this.dpr && this.canvas.width > 0) {
+      return;
+    }
+    this.width = nextW;
+    this.height = nextH;
+    this.dpr = nextDpr;
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
@@ -125,17 +132,22 @@ export class TacticalCanvasRenderer {
     const rect = this.canvas.getBoundingClientRect();
     const mx = clientX - rect.left;
     const my = clientY - rect.top;
-    const hitRadius = this.lastState.sectorOrder.length >= 9 ? 25 : 32;
+    const baseRadius = this.lastState.sectorOrder.length >= 9 ? 25 : 32;
+    const hitRadius = this.width <= 540 ? Math.max(baseRadius, 32) : baseRadius;
 
+    let bestId: SectorId | null = null;
+    let bestDistSq = hitRadius * hitRadius;
     for (const id of this.lastState.sectorOrder) {
       const pos = this.getNodePos(this.lastState, id);
       const dx = mx - pos.x;
       const dy = my - pos.y;
-      if (dx * dx + dy * dy <= hitRadius * hitRadius) {
-        return id;
+      const distSq = dx * dx + dy * dy;
+      if (distSq <= bestDistSq) {
+        bestDistSq = distSq;
+        bestId = id;
       }
     }
-    return null;
+    return bestId;
   }
 
   private bindInputEvents(): void {
@@ -380,6 +392,13 @@ export class TacticalCanvasRenderer {
   public render(state: GameState, dt: number, subTickRatio: number): void {
     this.lastState = state;
     this.elapsed += dt;
+
+    const parent = this.canvas.parentElement ?? this.canvas;
+    const rect = parent.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    if (Math.floor(rect.width) !== this.width || Math.floor(rect.height) !== this.height) {
+      this.resize();
+    }
 
     // Advance radar sweep even slowly when paused for alive CRT feel, full speed when active
     const sweepRate = state.speed === 0 ? 0.25 : 0.95 * state.speed;

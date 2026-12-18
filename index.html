@@ -20,9 +20,9 @@
     <div id="app" class="terminal-shell">
       <header id="top-bar" class="top-bar"></header>
 
-      <main class="bunker-grid">
+      <main id="bunker-grid" class="bunker-grid" data-mobile-tab="RADAR">
         <!-- Zone 2: Left Tactical Viewport (38%) -->
-        <section class="panel tactical-zone" aria-label="Tactical Viewport">
+        <section class="panel tactical-zone" data-mobile-panel="RADAR" aria-label="Tactical Viewport">
           <div class="panel-header">
             <span class="panel-title">SECTOR RADAR // THEATRE MAP</span>
             <span class="panel-hint">L-CLICK: SELECT &middot; R-CLICK ADJ: DEPLOY</span>
@@ -34,7 +34,7 @@
         </section>
 
         <!-- Zone 3: Center Comms & Combat Feed (37%) -->
-        <section class="panel comms-zone" aria-label="Comms and Combat Feed">
+        <section class="panel comms-zone" data-mobile-panel="COMMS" aria-label="Comms and Combat Feed">
           <div class="panel-header">
             <span class="panel-title">COMMS &amp; COMBAT TELEMETRY</span>
             <span class="panel-hint">LIVE ENCRYPTED STREAM</span>
@@ -54,7 +54,7 @@
         </section>
 
         <!-- Zone 4: Right EVA Command Deck (25%) -->
-        <aside class="panel eva-zone" aria-label="EVA Command Deck">
+        <aside class="panel eva-zone" data-mobile-panel="EVA" aria-label="EVA Command Deck">
           <div class="panel-header">
             <span class="panel-title">EVA COMMAND DECK</span>
             <span class="panel-hint">L-CLICK: QUEUE &middot; R-CLICK: CANCEL</span>
@@ -68,6 +68,8 @@
           <div id="eva-cards" class="eva-cards"></div>
         </aside>
       </main>
+
+      <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile Tactical Panels"></nav>
 
       <div id="outcome-modal" class="outcome-modal hidden"></div>
       <div id="cutscene-overlay" class="cutscene-overlay hidden"></div>
