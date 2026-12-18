@@ -1,6 +1,7 @@
 import {
   BUILDING_ORDER,
   BUILDINGS,
+  DIFFICULTY_ORDER,
   SUPPORT_POWER_ORDER,
   SUPPORT_POWERS,
   UNIT_ORDER,
@@ -10,6 +11,7 @@ import { formatTickTime, getStationedSquads, isUnitUnlocked } from '../sim/engin
 import type {
   BlueprintId,
   BuildingType,
+  Difficulty,
   EvaTab,
   GameSpeed,
   GameState,
@@ -22,6 +24,7 @@ import type {
 export interface HudActions {
   onSetSpeed: (speed: GameSpeed) => void;
   onTogglePause: () => void;
+  onSetDifficulty: (difficulty: Difficulty) => void;
   onToggleMute: () => void;
   onRestart: () => void;
   onSelectSector: (sectorId: SectorId) => void;
@@ -90,7 +93,9 @@ export class BunkerHud {
       if (act === 'pause') this.actions.onTogglePause();
       else if (act === 'speed-1') this.actions.onSetSpeed(1);
       else if (act === 'speed-2') this.actions.onSetSpeed(2);
-      else if (act === 'mute') this.actions.onToggleMute();
+      else if (act === 'difficulty' && btn.dataset.difficulty) {
+        this.actions.onSetDifficulty(btn.dataset.difficulty as Difficulty);
+      } else if (act === 'mute') this.actions.onToggleMute();
       else if (act === 'restart') this.actions.onRestart();
     });
 
@@ -191,6 +196,17 @@ export class BunkerHud {
         : 100;
     const barClass = state.lowPower ? 'crit' : powerPct >= 85 ? 'warn' : '';
 
+    const diffButtons = DIFFICULTY_ORDER.map(
+      (diff) => `
+        <button
+          class="diff-btn ${state.difficulty === diff ? `active-${diff}` : ''}"
+          data-action="difficulty"
+          data-difficulty="${diff}"
+          title="Set AI threat profile to ${diff}"
+        >${diff}</button>
+      `
+    ).join('');
+
     this.topBar.innerHTML = `
       <div class="top-group">
         <div class="brand-tag">
@@ -215,6 +231,9 @@ export class BunkerHud {
       </div>
 
       <div class="top-group">
+        <div class="diff-group" role="group" aria-label="Difficulty">
+          ${diffButtons}
+        </div>
         <div class="telemetry-pill" title="Elapsed mission time">
           <span class="telemetry-label">T+</span>
           <span class="telemetry-val">${formatTickTime(state.tickCount)}</span>
@@ -603,7 +622,7 @@ export class BunkerHud {
           <div class="stat-pair"><span class="stat-k">HOSTILES DESTROYED</span><span class="stat-v">${state.stats.enemyUnitsDestroyed}</span></div>
           <div class="stat-pair"><span class="stat-k">AIRSTRIKES CALLED</span><span class="stat-v">${state.stats.airstrikesCalled}</span></div>
         </div>
-        <button class="term-btn active" data-action="restart" style="padding:10px;font-size:12px">
+        <button class="outcome-restart-btn" data-action="restart">
           LAUNCH NEW OPERATION
         </button>
       </div>

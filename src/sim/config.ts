@@ -1,6 +1,8 @@
 import type {
   BuildingConfig,
   BuildingType,
+  Difficulty,
+  DifficultyConfig,
   SectorId,
   SectorNode,
   SupportPowerConfig,
@@ -15,6 +17,64 @@ export const ENEMY_HQ_SECTOR: SectorId = 'SEC-05';
 export const MAX_LOG_ENTRIES = 120;
 export const CAPTURE_RATE_BASE = 34; // ~3 ticks for single squad to capture
 export const CAPTURE_RATE_PER_EXTRA_SQUAD = 12;
+export const START_OPERATION_PROMPT = 'PRESS [SPACE] OR 1x TO BEGIN OPERATION';
+
+export const DEFAULT_DIFFICULTY: Difficulty = 'COMMANDER';
+export const DIFFICULTY_ORDER: Difficulty[] = ['RECRUIT', 'COMMANDER', 'BRUTAL'];
+
+export const DIFFICULTIES: Record<Difficulty, DifficultyConfig> = {
+  RECRUIT: {
+    id: 'RECRUIT',
+    label: 'RECRUIT',
+    expandGraceTick: 50,
+    pushGraceTick: 100,
+    expandInterval: 55,
+    waveIntervalMin: 72,
+    waveIntervalMax: 96,
+    aiIncomeBase: 4,
+    aiIncomePerWave: 2,
+    aiIncomeScale: 0.55,
+    buildCooldownBonus: 18,
+    maxSquadsBase: 2,
+    maxSquadsCap: 6,
+    tankUnlockTick: 180,
+    startingAiCredits: 120,
+  },
+  COMMANDER: {
+    id: 'COMMANDER',
+    label: 'COMMANDER',
+    expandGraceTick: 35,
+    pushGraceTick: 75,
+    expandInterval: 42,
+    waveIntervalMin: 55,
+    waveIntervalMax: 75,
+    aiIncomeBase: 10,
+    aiIncomePerWave: 3,
+    aiIncomeScale: 0.75,
+    buildCooldownBonus: 12,
+    maxSquadsBase: 3,
+    maxSquadsCap: 8,
+    tankUnlockTick: 120,
+    startingAiCredits: 200,
+  },
+  BRUTAL: {
+    id: 'BRUTAL',
+    label: 'BRUTAL',
+    expandGraceTick: 35,
+    pushGraceTick: 75,
+    expandInterval: 28,
+    waveIntervalMin: 40,
+    waveIntervalMax: 55,
+    aiIncomeBase: 18,
+    aiIncomePerWave: 5,
+    aiIncomeScale: 1.0,
+    buildCooldownBonus: 6,
+    maxSquadsBase: 4,
+    maxSquadsCap: 10,
+    tankUnlockTick: 85,
+    startingAiCredits: 380,
+  },
+};
 
 export const SECTOR_ORDER: SectorId[] = ['SEC-01', 'SEC-02', 'SEC-03', 'SEC-04', 'SEC-05'];
 

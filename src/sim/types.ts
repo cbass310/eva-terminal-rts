@@ -14,6 +14,8 @@ export type SquadStance = 'ENGAGE' | 'HOLD' | 'RETREAT';
 
 export type GameSpeed = 0 | 1 | 2;
 
+export type Difficulty = 'RECRUIT' | 'COMMANDER' | 'BRUTAL';
+
 export type SectorId = 'SEC-01' | 'SEC-02' | 'SEC-03' | 'SEC-04' | 'SEC-05';
 
 export type EvaTab = 'BUILD' | 'TRAIN' | 'OPS';
@@ -173,10 +175,29 @@ export interface SupportPowerConfig {
   description: string;
 }
 
+export interface DifficultyConfig {
+  id: Difficulty;
+  label: string;
+  expandGraceTick: number;
+  pushGraceTick: number;
+  expandInterval: number;
+  waveIntervalMin: number;
+  waveIntervalMax: number;
+  aiIncomeBase: number;
+  aiIncomePerWave: number;
+  aiIncomeScale: number;
+  buildCooldownBonus: number;
+  maxSquadsBase: number;
+  maxSquadsCap: number;
+  tankUnlockTick: number;
+  startingAiCredits: number;
+}
+
 export interface GameState {
   tickCount: number;
   speed: GameSpeed;
   previousSpeed: 1 | 2;
+  difficulty: Difficulty;
   outcome: MatchOutcome;
   credits: number;
   incomePerTick: number;

@@ -15,6 +15,7 @@ import {
   resetMatch,
   selectSector,
   setActiveTab,
+  setDifficulty,
   setHoveredBlueprint,
   setSectorStance,
   setSpeed,
@@ -108,6 +109,12 @@ function bootstrap(): void {
       togglePause(state);
       markDirty();
     },
+    onSetDifficulty: (difficulty) => {
+      audio.unlock();
+      audio.playUiClick(660);
+      setDifficulty(state, difficulty);
+      markDirty();
+    },
     onToggleMute: () => {
       audio.toggleMuted();
       markDirty();
@@ -115,7 +122,7 @@ function bootstrap(): void {
     onRestart: () => {
       audio.unlock();
       audio.playUiClick(700);
-      state = resetMatch();
+      state = resetMatch(state.difficulty);
       holo.setBlueprint(state.hoveredBlueprint);
       markDirty();
     },

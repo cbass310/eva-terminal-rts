@@ -184,6 +184,50 @@ button {
   letter-spacing: 0.08em;
 }
 
+.diff-group {
+  display: flex;
+  align-items: center;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-bright);
+  overflow: hidden;
+}
+
+.diff-btn {
+  padding: 4px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--border-dim);
+  transition: background 0.12s, color 0.12s;
+}
+
+.diff-btn:last-child {
+  border-right: none;
+}
+
+.diff-btn:hover {
+  color: var(--text-main);
+  background: rgba(51, 255, 102, 0.08);
+}
+
+.diff-btn.active-RECRUIT {
+  background: var(--green);
+  color: #0a0a0a;
+}
+
+.diff-btn.active-COMMANDER {
+  background: var(--amber);
+  color: #0a0a0a;
+}
+
+.diff-btn.active-BRUTAL {
+  background: var(--red);
+  color: #0a0a0a;
+}
+
 .btn-group {
   display: flex;
   align-items: center;
@@ -207,16 +251,18 @@ button {
   background: var(--green-faint);
 }
 
-.term-btn.active {
+.term-btn.active,
+.term-btn.active:hover {
   background: var(--green);
-  color: #050805;
+  color: #0a0a0a;
   border-color: var(--green);
   font-weight: 700;
 }
 
-.term-btn.amber-active {
+.term-btn.amber-active,
+.term-btn.amber-active:hover {
   background: var(--amber);
-  color: #090805;
+  color: #0a0a0a;
   border-color: var(--amber);
   font-weight: 700;
 }
@@ -858,6 +904,25 @@ button {
 .stat-v {
   color: var(--amber);
   font-weight: 700;
+}
+
+.outcome-restart-btn {
+  width: 100%;
+  padding: 11px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  background: #33ff66;
+  color: #0a0a0a;
+  border: 1px solid #33ff66;
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+}
+
+.outcome-restart-btn:hover {
+  background: #111412;
+  color: #33ff66;
+  border-color: #33ff66;
+  box-shadow: 0 0 14px rgba(51, 255, 102, 0.35);
 }
 
 /* Custom slim scrollbars */

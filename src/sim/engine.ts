@@ -2,12 +2,15 @@ import {
   BUILDINGS,
   CAPTURE_RATE_BASE,
   CAPTURE_RATE_PER_EXTRA_SQUAD,
+  DEFAULT_DIFFICULTY,
+  DIFFICULTIES,
   ENEMY_HQ_SECTOR,
   INITIAL_SECTORS,
   MAX_LOG_ENTRIES,
   PLAYER_HQ_SECTOR,
   SECTOR_ORDER,
   STANCE_MODIFIERS,
+  START_OPERATION_PROMPT,
   STARTING_CREDITS,
   SUPPORT_POWERS,
   UNITS,
@@ -16,6 +19,7 @@ import type {
   BlueprintId,
   BuildingType,
   CombatFaction,
+  Difficulty,
   EvaTab,
   GameSpeed,
   GameState,
@@ -195,7 +199,8 @@ export function updateScouting(state: GameState): void {
   }
 }
 
-export function createInitialState(): GameState {
+export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY): GameState {
+  const diffCfg = DIFFICULTIES[difficulty];
   const sectors = {} as Record<SectorId, SectorNode>;
   for (const id of SECTOR_ORDER) {
     const base = INITIAL_SECTORS[id];
@@ -212,8 +217,9 @@ export function createInitialState(): GameState {
 
   const state: GameState = {
     tickCount: 0,
-    speed: 1,
+    speed: 0,
     previousSpeed: 1,
+    difficulty,
     outcome: 'ONGOING',
     credits: STARTING_CREDITS,
     incomePerTick: 35,
@@ -239,14 +245,18 @@ export function createInitialState(): GameState {
     activeTab: 'BUILD',
     visualEvents: [],
     log: [],
-    criticalAlert: null,
+    criticalAlert: {
+      message: START_OPERATION_PROMPT,
+      tick: 0,
+      severity: 'WARNING',
+    },
     activeBattles: {},
     enemyAi: {
-      credits: 450,
-      nextWaveTick: 28,
+      credits: diffCfg.startingAiCredits,
+      nextWaveTick: diffCfg.pushGraceTick,
       waveCount: 0,
-      nextExpandTick: 12,
-      buildCooldown: 6,
+      nextExpandTick: diffCfg.expandGraceTick,
+      buildCooldown: Math.max(12, diffCfg.buildCooldownBonus + 4),
       rngState: 0x5f3759df,
     },
     stats: {
@@ -273,22 +283,55 @@ export function createInitialState(): GameState {
     state,
     'EVA',
     'INFO',
-    'EVA TACTICAL UPLINK ONLINE. OBJECTIVE: CAPTURE HOSTILE HQ AT SEC-05.',
-    ENEMY_HQ_SECTOR
+    `EVA TACTICAL UPLINK STANDBY [${difficulty}]. QUEUE YOUR FIRST STRUCTURE, THEN PRESS [SPACE] OR 1x TO BEGIN.`,
+    PLAYER_HQ_SECTOR
   );
   pushLog(
     state,
     'TAC',
     'INFO',
-    'SECURE ORE FIELDS (SEC-02 / SEC-04) TO EXPAND CREDIT INCOME. CONSTRUCT BARRACKS TO TRAIN SQUADS.',
+    'OBJECTIVE: CAPTURE HOSTILE HQ AT SEC-05. SECURE ORE FIELDS (SEC-02 / SEC-04) TO EXPAND CREDIT INCOME.',
     'SEC-02'
   );
 
   return state;
 }
 
-export function resetMatch(): GameState {
-  return createInitialState();
+export function resetMatch(difficulty: Difficulty = DEFAULT_DIFFICULTY): GameState {
+  return createInitialState(difficulty);
+}
+
+export function setDifficulty(state: GameState, difficulty: Difficulty): void {
+  if (state.difficulty === difficulty) return;
+  state.difficulty = difficulty;
+  const diffCfg = DIFFICULTIES[difficulty];
+
+  if (state.tickCount === 0) {
+    state.enemyAi.credits = diffCfg.startingAiCredits;
+    state.enemyAi.nextExpandTick = diffCfg.expandGraceTick;
+    state.enemyAi.nextWaveTick = diffCfg.pushGraceTick;
+    state.enemyAi.buildCooldown = Math.max(12, diffCfg.buildCooldownBonus + 4);
+  } else {
+    state.enemyAi.nextExpandTick = Math.max(
+      diffCfg.expandGraceTick,
+      Math.min(state.enemyAi.nextExpandTick, state.tickCount + diffCfg.expandInterval)
+    );
+    state.enemyAi.nextWaveTick = Math.max(
+      diffCfg.pushGraceTick,
+      Math.min(state.enemyAi.nextWaveTick, state.tickCount + diffCfg.waveIntervalMax)
+    );
+  }
+
+  pushLog(state, 'EVA', 'INFO', `THREAT PROFILE SET TO ${difficulty}.`);
+}
+
+function clearStartPromptIfRunning(state: GameState): void {
+  if (state.speed > 0 && state.criticalAlert?.message === START_OPERATION_PROMPT) {
+    state.criticalAlert = null;
+    if (state.tickCount === 0) {
+      pushLog(state, 'EVA', 'SUCCESS', 'OPERATION COMMENCED — SIMULATION CLOCK ACTIVE.');
+    }
+  }
 }
 
 export function setSpeed(state: GameState, speed: GameSpeed): void {
@@ -299,6 +342,7 @@ export function setSpeed(state: GameState, speed: GameSpeed): void {
   state.speed = speed;
   if (speed === 1 || speed === 2) {
     state.previousSpeed = speed;
+    clearStartPromptIfRunning(state);
   }
 }
 
@@ -306,6 +350,7 @@ export function togglePause(state: GameState): void {
   if (state.outcome !== 'ONGOING') return;
   if (state.speed === 0) {
     state.speed = state.previousSpeed;
+    clearStartPromptIfRunning(state);
   } else {
     state.speed = 0;
   }
@@ -979,14 +1024,19 @@ function resolveCaptures(state: GameState): void {
 
 function runEnemyAi(state: GameState): void {
   const ai = state.enemyAi;
+  const diff = DIFFICULTIES[state.difficulty];
 
-  // Enemy economy: income from enemy-controlled sectors + gentle escalation
-  let enemyIncome = 15 + Math.min(25, ai.waveCount * 4);
+  // Enemy economy: scaled sector income + gentle per-wave escalation
+  let sectorIncome = 0;
   for (const id of state.sectorOrder) {
     if (state.sectors[id].owner === 'ENEMY') {
-      enemyIncome += state.sectors[id].incomePerTick;
+      sectorIncome += state.sectors[id].incomePerTick;
     }
   }
+  const enemyIncome =
+    diff.aiIncomeBase +
+    Math.min(20, ai.waveCount * diff.aiIncomePerWave) +
+    Math.round(sectorIncome * diff.aiIncomeScale);
   ai.credits += enemyIncome;
 
   // Production at SEC-05 (if enemy still owns SEC-05)
@@ -995,7 +1045,10 @@ function runEnemyAi(state: GameState): void {
   }
 
   const enemySquads = state.squads.filter((s) => s.owner === 'ENEMY');
-  const maxEnemySquads = Math.min(10, 4 + ai.waveCount);
+  const maxEnemySquads = Math.min(
+    diff.maxSquadsCap,
+    diff.maxSquadsBase + Math.floor(ai.waveCount * 0.75)
+  );
 
   if (
     state.sectors[ENEMY_HQ_SECTOR].owner === 'ENEMY' &&
@@ -1004,12 +1057,14 @@ function runEnemyAi(state: GameState): void {
   ) {
     const roll = nextRand(state);
     let desired: UnitType = 'INFANTRY';
-    if (state.tickCount >= 40 && roll > 0.62 && ai.credits >= UNITS.LIGHT_TANK.cost) {
+    if (
+      state.tickCount >= diff.tankUnlockTick &&
+      roll > 0.65 &&
+      ai.credits >= UNITS.LIGHT_TANK.cost
+    ) {
       desired = 'LIGHT_TANK';
-    } else if (roll > 0.35 && ai.credits >= UNITS.ROCKET_SQUAD.cost) {
+    } else if (roll > 0.4 && ai.credits >= UNITS.ROCKET_SQUAD.cost) {
       desired = 'ROCKET_SQUAD';
-    } else if (ai.credits >= UNITS.INFANTRY.cost) {
-      desired = 'INFANTRY';
     } else {
       desired = 'INFANTRY';
     }
@@ -1019,7 +1074,7 @@ function runEnemyAi(state: GameState): void {
       ai.credits -= cfg.cost;
       const sq = createSquad(state, desired, 'ENEMY', ENEMY_HQ_SECTOR);
       state.squads.push(sq);
-      ai.buildCooldown = Math.max(4, cfg.buildTime + 2);
+      ai.buildCooldown = cfg.buildTime + diff.buildCooldownBonus;
     }
   }
 
@@ -1038,12 +1093,14 @@ function runEnemyAi(state: GameState): void {
     return;
   }
 
-  // Early & mid-game expansion to SEC-04 and SEC-02
-  if (state.tickCount >= ai.nextExpandTick) {
-    ai.nextExpandTick = state.tickCount + 22;
+  // Opening grace period: do not expand to SEC-04 until expandGraceTick (35 on COMMANDER)
+  if (state.tickCount >= diff.expandGraceTick && state.tickCount >= ai.nextExpandTick) {
+    ai.nextExpandTick = state.tickCount + diff.expandInterval;
     const hqSquads = getStationedSquads(state, ENEMY_HQ_SECTOR, 'ENEMY');
     if (hqSquads.length >= 2) {
-      const expandTargets: SectorId[] = ['SEC-04', 'SEC-02', 'SEC-03'];
+      // Expand to Ore Fields first; never push SEC-03 before pushGraceTick
+      const expandTargets: SectorId[] =
+        state.tickCount >= diff.pushGraceTick ? ['SEC-04', 'SEC-02', 'SEC-03'] : ['SEC-04', 'SEC-02'];
       const target = expandTargets.find((id) => state.sectors[id].owner !== 'ENEMY');
       if (target && state.sectors[ENEMY_HQ_SECTOR].connections.includes(target)) {
         const scout = hqSquads[0];
@@ -1054,10 +1111,11 @@ function runEnemyAi(state: GameState): void {
     }
   }
 
-  // Escalating push toward SEC-01 every 25-40 ticks
-  if (state.tickCount >= ai.nextWaveTick) {
+  // Opening grace period: do not push toward SEC-03 / SEC-01 until pushGraceTick (75 on COMMANDER)
+  if (state.tickCount >= diff.pushGraceTick && state.tickCount >= ai.nextWaveTick) {
     ai.waveCount += 1;
-    const nextInterval = 25 + Math.floor(nextRand(state) * 16); // 25..40 ticks
+    const span = Math.max(1, diff.waveIntervalMax - diff.waveIntervalMin + 1);
+    const nextInterval = diff.waveIntervalMin + Math.floor(nextRand(state) * span);
     ai.nextWaveTick = state.tickCount + nextInterval;
 
     // Choose attack lane toward SEC-01
@@ -1066,11 +1124,12 @@ function runEnemyAi(state: GameState): void {
 
     let mobilized = 0;
 
-    // Push stationed enemy squads at SEC-05 (keep 1 defender on early waves)
+    // Push staged forces from SEC-05 while maintaining garrison on early waves
     const hqGarrison = getStationedSquads(state, ENEMY_HQ_SECTOR, 'ENEMY');
-    const keepAtHq = ai.waveCount < 3 ? 1 : 0;
-    const toSendFromHq = Math.max(0, hqGarrison.length - keepAtHq);
-    for (let i = 0; i < toSendFromHq; i += 1) {
+    const keepAtHq = ai.waveCount < 5 ? 1 : 0;
+    const availableFromHq = Math.max(0, hqGarrison.length - keepAtHq);
+    const waveBudget = Math.min(availableFromHq, 2 + Math.floor(ai.waveCount / 2));
+    for (let i = 0; i < waveBudget; i += 1) {
       const sq = hqGarrison[i];
       sq.targetSectorId = preferredLane;
       sq.transitProgress = 0;
@@ -1078,7 +1137,7 @@ function runEnemyAi(state: GameState): void {
       mobilized += 1;
     }
 
-    // Advance forward-staged enemy squads toward SEC-01
+    // Advance forward-staged enemy squads one hop toward SEC-01
     for (const forwardId of lanes) {
       if (state.sectors[forwardId].inCombat) continue;
       const forwardSquads = getStationedSquads(state, forwardId, 'ENEMY');
