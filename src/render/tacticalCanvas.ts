@@ -153,12 +153,17 @@ export class TacticalCanvasRenderer {
     });
 
     this.canvas.addEventListener('click', (e) => {
+      if (!this.lastState) return;
       const hit = this.hitTestSector(e.clientX, e.clientY);
-      if (!hit || !this.lastState) return;
       if (this.lastState.targetingPower) {
-        this.callbacks.onTriggerTargeting(hit);
+        if (hit) {
+          this.callbacks.onTriggerTargeting(hit);
+        } else {
+          this.callbacks.onCancelTargeting();
+        }
         return;
       }
+      if (!hit) return;
       if (e.shiftKey && hit !== this.lastState.selectedSectorId) {
         this.callbacks.onDeployToSector(hit);
         return;

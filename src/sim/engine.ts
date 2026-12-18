@@ -259,7 +259,7 @@ export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY):
     difficulty,
     outcome: 'ONGOING',
     credits: STARTING_CREDITS,
-    incomePerTick: 35,
+    incomePerTick: 65,
     powerUsed: 0,
     powerCapacity: 50,
     lowPower: false,
@@ -310,7 +310,8 @@ export function createInitialState(difficulty: Difficulty = DEFAULT_DIFFICULTY):
     firstContactTriggered: false,
   };
 
-  // Starting forces: Player 1 Infantry at SEC-01; Enemy 1 Infantry + 1 Rocket Squad at SEC-05
+  // Starting forces: Player 2 Infantry at SEC-01; Enemy 1 Infantry + 1 Rocket Squad at SEC-05
+  state.squads.push(createSquad(state, 'INFANTRY', 'PLAYER', PLAYER_HQ_SECTOR));
   state.squads.push(createSquad(state, 'INFANTRY', 'PLAYER', PLAYER_HQ_SECTOR));
   state.squads.push(createSquad(state, 'INFANTRY', 'ENEMY', ENEMY_HQ_SECTOR));
   state.squads.push(createSquad(state, 'ROCKET_SQUAD', 'ENEMY', ENEMY_HQ_SECTOR));
@@ -413,6 +414,7 @@ export function setHoveredBlueprint(state: GameState, blueprint: BlueprintId | n
 
 export function setActiveTab(state: GameState, tab: EvaTab): void {
   state.activeTab = tab;
+  state.targetingPower = null;
 }
 
 export function getStationedSquads(
@@ -568,7 +570,7 @@ export function deploySquads(
   toSectorId: SectorId,
   squadIds?: string[]
 ): number {
-  if (state.outcome !== 'ONGOING') return 0;
+  if (state.outcome !== 'ONGOING' || fromSectorId === toSectorId) return 0;
   const fromSector = state.sectors[fromSectorId];
   if (!fromSector.connections.includes(toSectorId)) {
     pushLog(
@@ -589,7 +591,7 @@ export function deploySquads(
   for (const sq of eligible) {
     sq.targetSectorId = toSectorId;
     sq.transitProgress = 0;
-    sq.transitDuration = UNITS[sq.type].hopTime;
+    sq.transitDuration = Math.max(1, UNITS[sq.type].hopTime);
     if (sq.stance === 'RETREAT') {
       sq.stance = 'ENGAGE';
     }
@@ -613,6 +615,7 @@ export function beginTargetingPower(state: GameState, power: SupportPowerType): 
   if (state.outcome !== 'ONGOING') return false;
   const cfg = SUPPORT_POWERS[power];
   if (state.supportCooldowns[power] > 0) {
+    state.targetingPower = null;
     pushLog(
       state,
       'OPS',
@@ -622,6 +625,7 @@ export function beginTargetingPower(state: GameState, power: SupportPowerType): 
     return false;
   }
   if (state.credits < cfg.cost) {
+    state.targetingPower = null;
     pushLog(
       state,
       'OPS',
@@ -644,6 +648,9 @@ export function triggerSupportPower(
   power: SupportPowerType,
   targetSectorId: SectorId
 ): boolean {
+  // Always exit armed targeting mode on any target click (even if aborted)
+  state.targetingPower = null;
+
   if (state.outcome !== 'ONGOING') return false;
   const cfg = SUPPORT_POWERS[power];
   if (state.supportCooldowns[power] > 0) {
@@ -657,7 +664,6 @@ export function triggerSupportPower(
 
   state.credits -= cfg.cost;
   state.supportCooldowns[power] = cfg.cooldown;
-  state.targetingPower = null;
   state.stats.airstrikesCalled += 1;
 
   emitVisualEvent(state, 'AIRSTRIKE', targetSectorId, {
@@ -1017,6 +1023,29 @@ function resolveCombat(state: GameState): void {
   if (deadIds.size > 0) {
     state.squads = state.squads.filter((s) => !deadIds.has(s.id));
   }
+
+  // Guarantee surviving stationed squads never retain stale transit state after combat
+  sanitizeSquadStates(state);
+}
+
+function sanitizeSquadStates(state: GameState): void {
+  for (const sq of state.squads) {
+    if (sq.transitDuration <= 0) {
+      sq.transitDuration = Math.max(1, UNITS[sq.type].hopTime);
+    }
+    if (sq.targetSectorId === sq.sectorId) {
+      sq.targetSectorId = null;
+      sq.transitProgress = 0;
+      continue;
+    }
+    if (sq.targetSectorId === null) {
+      sq.transitProgress = 0;
+    } else if (sq.transitProgress >= sq.transitDuration) {
+      sq.sectorId = sq.targetSectorId;
+      sq.targetSectorId = null;
+      sq.transitProgress = 0;
+    }
+  }
 }
 
 function resolveCaptures(state: GameState): void {
@@ -1341,8 +1370,17 @@ export function tick(state: GameState): void {
   advanceQueue(state, state.buildingQueue);
   advanceQueue(state, state.unitQueue);
 
+  // Auto-disarm targeting if funds drained below support power cost
+  if (state.targetingPower) {
+    const pCfg = SUPPORT_POWERS[state.targetingPower];
+    if (state.credits < pCfg.cost || state.supportCooldowns[state.targetingPower] > 0) {
+      state.targetingPower = null;
+    }
+  }
+
   // 4. Squad movement & retreat fallback
   advanceMovement(state);
+  sanitizeSquadStates(state);
 
   // 5. Tick-based RPS combat resolution & AAR summary logs
   resolveCombat(state);

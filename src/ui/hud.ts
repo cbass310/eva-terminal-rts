@@ -113,6 +113,8 @@ export class BunkerHud {
         this.actions.onDeploySector(btn.dataset.from as SectorId, btn.dataset.to as SectorId);
       } else if (act === 'squad-stance' && btn.dataset.squadId) {
         this.actions.onCycleSquadStance(btn.dataset.squadId);
+      } else if (act === 'select-hq') {
+        this.actions.onSelectSector('SEC-01');
       }
     });
 
@@ -142,8 +144,8 @@ export class BunkerHud {
 
     // EVA blueprint cards (left-click queue/arm, right-click cancel, hover hologram)
     this.evaCards.addEventListener('click', (e) => {
-      const card = (e.target as HTMLElement).closest<HTMLElement>('[data-bp]');
-      if (!card || card.classList.contains('locked')) return;
+      const card = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-bp]');
+      if (!card || card.disabled || card.classList.contains('locked')) return;
       const kind = card.dataset.kind;
       const bp = card.dataset.bp;
       if (!bp) return;
@@ -290,21 +292,33 @@ export class BunkerHud {
       )
       .join('');
 
-    const deployButtons = sec.connections
-      .map((targetId) => {
-        const target = state.sectors[targetId];
-        return `
-          <button
-            class="mini-btn"
-            data-action="deploy"
-            data-from="${sec.id}"
-            data-to="${targetId}"
-            ${playerSquads.length === 0 ? 'disabled' : ''}
-            title="Deploy stationed squads from ${sec.id} to ${targetId} (${target.name})"
-          >&rarr; ${targetId} ${target.shortLabel}</button>
+    const deployRowHtml =
+      playerSquads.length > 0
+        ? `
+          <div class="deploy-row">
+            <span class="row-label">DEPLOY:</span>
+            ${sec.connections
+              .map((targetId) => {
+                const target = state.sectors[targetId];
+                return `
+                  <button
+                    class="mini-btn"
+                    data-action="deploy"
+                    data-from="${sec.id}"
+                    data-to="${targetId}"
+                    title="Deploy stationed squads from ${sec.id} to ${targetId} (${target.name})"
+                  >&rarr; ${targetId} ${target.shortLabel}</button>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        : `
+          <div class="deploy-empty-hint">
+            <span>NO FRIENDLY SQUADS HERE &mdash; SELECT SEC-01 TO DEPLOY</span>
+            <button class="mini-btn select-hq-btn" data-action="select-hq" title="Jump selection to Player HQ (SEC-01)">[SELECT HQ]</button>
+          </div>
         `;
-      })
-      .join('');
 
     let squadRowsHtml = '';
     for (const sq of playerSquads) {
@@ -351,16 +365,16 @@ export class BunkerHud {
           <span class="sector-title-text">${escapeHtml(sec.name.toUpperCase())}</span>
           ${captureNote}
         </div>
-        <span class="sector-income">+$${sec.incomePerTick}/s</span>
+        <div class="sector-head-right">
+          ${playerSquads.length > 0 && sec.id !== 'SEC-01' ? `<button class="mini-btn select-hq-btn" data-action="select-hq" title="Select Player HQ (SEC-01)">[SELECT HQ]</button>` : ''}
+          <span class="sector-income">+$${sec.incomePerTick}/s</span>
+        </div>
       </div>
       <div class="stance-row">
         <span class="row-label">STANCE:</span>
         ${stanceButtons}
       </div>
-      <div class="deploy-row">
-        <span class="row-label">DEPLOY:</span>
-        ${deployButtons}
-      </div>
+      ${deployRowHtml}
       <div class="squad-list">${squadRowsHtml}</div>
     `;
   }
@@ -556,21 +570,35 @@ export class BunkerHud {
       const isArmed = state.targetingPower === id;
       const canAfford = state.credits >= cfg.cost;
       const ready = cd === 0 && canAfford;
+      const isDisabled = !ready && !isArmed;
       const cdPct = cd > 0 ? Math.round(((cfg.cooldown - cd) / cfg.cooldown) * 100) : 100;
+      const statusLabel = isArmed
+        ? 'ARMED'
+        : cd > 0
+          ? `${cd}s CD`
+          : canAfford
+            ? 'READY'
+            : `NEED $${cfg.cost}`;
+      const statusColor = isArmed
+        ? 'var(--amber)'
+        : ready
+          ? 'var(--green)'
+          : 'var(--red)';
 
       return `
         <button
-          class="blueprint-card ops ${isArmed ? 'armed' : ''} ${!ready && !isArmed ? 'locked' : ''}"
+          class="blueprint-card ops ${isArmed ? 'armed' : ''} ${isDisabled ? 'locked' : ''}"
           data-kind="OPS"
           data-bp="${id}"
-          title="${ready ? 'Click to arm, then click target sector on tactical map' : 'Recharging or insufficient credits'}"
+          ${isDisabled ? 'disabled' : ''}
+          title="${ready ? 'Click to arm, then click target sector on tactical map' : cd > 0 ? `Recharging (${cd}s remaining)` : `Requires $${cfg.cost} credits`}"
         >
           ${cd > 0 ? `<div class="bp-progress-bg cooldown" style="width:${cdPct}%"></div>` : ''}
           <div class="bp-header">
             <span class="bp-name">${cfg.name.toUpperCase()}</span>
             <div class="bp-badges">
-              <span class="bp-count" style="color:${isArmed ? 'var(--amber)' : cd === 0 ? 'var(--green)' : 'var(--red)'}">
-                ${isArmed ? 'ARMED' : cd === 0 ? 'READY' : `${cd}s CD`}
+              <span class="bp-count" style="color:${statusColor}">
+                ${statusLabel}
               </span>
             </div>
           </div>

@@ -379,6 +379,13 @@ button {
   text-overflow: ellipsis;
 }
 
+.sector-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .sector-income {
   font-size: 11px;
   color: var(--amber);
@@ -391,6 +398,32 @@ button {
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
+}
+
+.deploy-empty-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--amber);
+  background: var(--amber-faint);
+  border: 1px dashed rgba(255, 176, 0, 0.55);
+}
+
+.select-hq-btn {
+  border-color: var(--green);
+  color: var(--green);
+  background: rgba(51, 255, 102, 0.1);
+  flex-shrink: 0;
+}
+
+.select-hq-btn:hover {
+  background: var(--green) !important;
+  color: #0a0a0a !important;
 }
 
 .row-label {
