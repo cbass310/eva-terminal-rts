@@ -3,6 +3,13 @@ import { TacticalAudio } from './audio/synth';
 import { HoloPreviewRenderer } from './render/holoPreview';
 import { SkirmishViewportRenderer } from './render/skirmishCanvas';
 import { TacticalCanvasRenderer } from './render/tacticalCanvas';
+import {
+  getCurrentProfile,
+  onAuthStateChanged,
+  signOutUplink,
+  submitLeaderboardScore,
+  type AuthProfile,
+} from './services/supabase';
 import { MISSIONS } from './sim/config';
 import {
   beginTargetingPower,
@@ -31,8 +38,9 @@ import {
   triggerSupportPower,
 } from './sim/engine';
 import type { Difficulty, GameState, MissionIndex, SquadStance } from './sim/types';
+import { AuthModalController } from './ui/authModal';
 import { BriefingController } from './ui/briefing';
-import { CampaignModalController } from './ui/campaignModal';
+import { CampaignModalController, type ScorePostState } from './ui/campaignModal';
 import { CutscenePlayer } from './ui/cutscenePlayer';
 import { BunkerHud } from './ui/hud';
 import { recordMissionVictory } from './ui/storage';
@@ -45,6 +53,8 @@ function bootstrap(): void {
   let hasActiveSession = false;
   let victoryCutscenePlayed = false;
   let victoryRecorded = false;
+  let authProfile: AuthProfile | null = null;
+  let scorePostState: ScorePostState = { status: 'IDLE' };
   const audio = new TacticalAudio();
 
   const unlockAudioOnce = () => {
@@ -60,7 +70,8 @@ function bootstrap(): void {
   const modalEl = document.getElementById('outcome-modal');
   const cutsceneEl = document.getElementById('cutscene-overlay');
   const titleEl = document.getElementById('title-screen');
-  if (!canvasEl || !skirmishEl || !holoEl || !briefingEl || !modalEl || !cutsceneEl || !titleEl) {
+  const authEl = document.getElementById('auth-modal');
+  if (!canvasEl || !skirmishEl || !holoEl || !briefingEl || !modalEl || !cutsceneEl || !titleEl || !authEl) {
     throw new Error('Required application mount containers not found.');
   }
 
@@ -75,6 +86,22 @@ function bootstrap(): void {
   const markDirty = () => {
     hudDirty = true;
   };
+
+  const applyAuthProfile = (profile: AuthProfile | null) => {
+    authProfile = profile;
+    titleScreen.setAuthProfile(profile);
+    markDirty();
+  };
+
+  const authModal = new AuthModalController(authEl, {
+    onAuthenticated: (profile) => {
+      applyAuthProfile(profile);
+    },
+    onUiClick: (freq) => {
+      audio.unlock();
+      audio.playUiClick(freq ?? 640);
+    },
+  });
 
   const cutscene = new CutscenePlayer(cutsceneEl, {
     isMuted: () => audio.isMuted(),
@@ -102,6 +129,7 @@ function bootstrap(): void {
     hasActiveSession = true;
     victoryCutscenePlayed = false;
     victoryRecorded = false;
+    scorePostState = { status: 'IDLE' };
     briefing.reset();
     campaignModal.reset();
     holo.setBlueprint(state.hoveredBlueprint);
@@ -115,6 +143,7 @@ function bootstrap(): void {
     hasActiveSession = true;
     victoryCutscenePlayed = false;
     victoryRecorded = false;
+    scorePostState = { status: 'IDLE' };
     cutscene.cancel();
     briefing.reset();
     campaignModal.reset();
@@ -136,6 +165,45 @@ function bootstrap(): void {
     markDirty();
   };
 
+  const handlePostCurrentScore = async () => {
+    if (!authProfile) {
+      authModal.show('SIGN_IN');
+      return;
+    }
+    if (scorePostState.status === 'SUBMITTING' || scorePostState.status === 'POSTED') return;
+
+    const isCampaign = state.mode === 'CAMPAIGN';
+    const clearTimeSeconds = isCampaign ? state.campaign.totalTime : state.tickCount;
+    const hostilesDestroyed = isCampaign
+      ? state.campaign.totalHostilesDestroyed
+      : state.stats.enemyUnitsDestroyed;
+    const mapName = isCampaign ? 'THEATER CAMPAIGN (3 OPS)' : state.campaign.missionName;
+
+    scorePostState = { status: 'SUBMITTING' };
+    markDirty();
+
+    const res = await submitLeaderboardScore({
+      mode: state.mode,
+      mapName,
+      difficulty: state.difficulty,
+      clearTimeSeconds,
+      hostilesDestroyed,
+      callsign: authProfile.callsign,
+    });
+
+    if (res.ok) {
+      audio.playBuildComplete();
+      scorePostState = { status: 'POSTED' };
+    } else {
+      audio.playCancelClick();
+      scorePostState = {
+        status: 'ERROR',
+        message: res.error ?? 'Failed to post score.',
+      };
+    }
+    markDirty();
+  };
+
   const titleScreen = new TitleScreenController(titleEl, {
     onStartCampaign: () => {
       audio.unlock();
@@ -144,6 +212,16 @@ function bootstrap(): void {
     onStartSkirmish: (missionIndex, difficulty) => {
       audio.unlock();
       launchQuickSkirmish(missionIndex, difficulty);
+    },
+    onOpenAuth: () => {
+      audio.unlock();
+      authModal.show('SIGN_IN');
+    },
+    onSignOut: () => {
+      audio.unlock();
+      void signOutUplink().then(() => {
+        applyAuthProfile(null);
+      });
     },
     onResumeOperation: () => {
       audio.unlock();
@@ -162,6 +240,7 @@ function bootstrap(): void {
       state = draftPerkAndAdvanceMission(state, perkId);
       victoryCutscenePlayed = false;
       victoryRecorded = false;
+      scorePostState = { status: 'IDLE' };
       briefing.reset();
       campaignModal.reset();
       holo.setBlueprint(state.hoveredBlueprint);
@@ -175,6 +254,7 @@ function bootstrap(): void {
       state = retryCurrentMission(state);
       victoryCutscenePlayed = false;
       victoryRecorded = false;
+      scorePostState = { status: 'IDLE' };
       briefing.reset();
       campaignModal.reset();
       holo.setBlueprint(state.hoveredBlueprint);
@@ -190,6 +270,16 @@ function bootstrap(): void {
       audio.unlock();
       audio.playUiClick(580);
       openMainMenu();
+    },
+    onPostScore: () => {
+      audio.unlock();
+      audio.playUiClick(720);
+      void handlePostCurrentScore();
+    },
+    onOpenSignIn: () => {
+      audio.unlock();
+      audio.playUiClick(680);
+      authModal.show('SIGN_IN');
     },
   });
 
@@ -225,7 +315,7 @@ function bootstrap(): void {
       markDirty();
     },
     onRadarSweep: () => {
-      if (!titleScreen.isActive() && !cutscene.isActive()) {
+      if (!titleScreen.isActive() && !cutscene.isActive() && !authModal.isOpen()) {
         audio.playSonarPing();
       }
     },
@@ -358,11 +448,21 @@ function bootstrap(): void {
     },
   });
 
-  // Keyboard hotkeys: Esc (Menu back / Skip cutscene / Cancel target), Space (Pause), 1-9 (Select Sector), Q/W/E (EVA tabs)
-  window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  // Restore any existing Supabase auth session & listen for changes
+  void getCurrentProfile().then((profile) => {
+    applyAuthProfile(profile);
+  });
+  onAuthStateChanged((profile) => {
+    applyAuthProfile(profile);
+  });
 
+  // Keyboard hotkeys: Esc (Auth / Menu / Cutscene / Target), Space (Pause), 1-9 (Sector), Q/W/E (EVA tabs)
+  window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (authModal.handleEscape()) {
+        e.preventDefault();
+        return;
+      }
       if (titleScreen.handleEscape()) {
         e.preventDefault();
         return;
@@ -380,7 +480,8 @@ function bootstrap(): void {
       }
     }
 
-    if (titleScreen.isActive() || cutscene.isActive()) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (authModal.isOpen() || titleScreen.isActive() || cutscene.isActive()) return;
 
     if (e.code === 'Space') {
       e.preventDefault();
@@ -431,7 +532,7 @@ function bootstrap(): void {
     const dt = Math.min(0.1, (now - lastTime) / 1000);
     lastTime = now;
 
-    const overlayBlocking = titleScreen.isActive() || cutscene.isActive();
+    const overlayBlocking = authModal.isOpen() || titleScreen.isActive() || cutscene.isActive();
 
     if (!overlayBlocking && state.speed > 0 && state.outcome === 'ONGOING') {
       simAccumulator += dt * state.speed;
@@ -444,6 +545,7 @@ function bootstrap(): void {
           simAccumulator = 0;
           if (state.outcome === 'VICTORY' && !victoryRecorded) {
             victoryRecorded = true;
+            scorePostState = { status: 'IDLE' };
             recordMissionVictory(state);
           }
           if (
@@ -472,16 +574,21 @@ function bootstrap(): void {
     }
 
     if (hudDirty) {
-      hud.render(state, audio.isMuted());
-      campaignModal.render(state, titleScreen.isActive() || cutscene.isActive());
+      hud.render(state, audio.isMuted(), authProfile?.callsign ?? null);
+      campaignModal.render(
+        state,
+        titleScreen.isActive() || cutscene.isActive(),
+        authProfile,
+        scorePostState
+      );
       hudDirty = false;
     }
 
     requestAnimationFrame(frame);
   };
 
-  hud.render(state, audio.isMuted());
-  campaignModal.render(state, true);
+  hud.render(state, audio.isMuted(), null);
+  campaignModal.render(state, true, null, scorePostState);
   titleScreen.show({ canResume: false, difficulty: state.difficulty });
   requestAnimationFrame(frame);
 }

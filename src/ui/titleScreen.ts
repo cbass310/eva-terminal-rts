@@ -1,16 +1,25 @@
+import {
+  fetchGlobalLeaderboard,
+  isSupabaseConfigured,
+  type AuthProfile,
+  type LeaderboardEntry,
+} from '../services/supabase';
 import { DIFFICULTY_ORDER, MISSIONS } from '../sim/config';
 import { formatTickTime } from '../sim/engine';
-import type { Difficulty, MissionIndex } from '../sim/types';
+import type { Difficulty, GameMode, MissionIndex } from '../sim/types';
 import { loadServiceRecord } from './storage';
 
 export interface TitleScreenCallbacks {
   onStartCampaign: () => void;
   onStartSkirmish: (missionIndex: MissionIndex, difficulty: Difficulty) => void;
+  onOpenAuth: () => void;
+  onSignOut: () => void;
   onResumeOperation?: () => void;
   onUiClick?: (freq?: number) => void;
 }
 
 type MenuView = 'MAIN' | 'SKIRMISH' | 'MANUAL' | 'RECORD';
+type RecordTab = 'LOCAL' | 'GLOBAL';
 
 interface RadarBlip {
   angle: number;
@@ -54,14 +63,31 @@ const SKIRMISH_MAPS: Array<{
   },
 ];
 
+function escapeHtml(str: string): string {
+  return str
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
 export class TitleScreenController {
   private root: HTMLElement;
   private callbacks: TitleScreenCallbacks;
   private active = false;
   private canResume = false;
   private view: MenuView = 'MAIN';
+  private recordTab: RecordTab = 'LOCAL';
   private selectedMap: MissionIndex = 1;
   private selectedDifficulty: Difficulty = 'COMMANDER';
+
+  private authProfile: AuthProfile | null = null;
+  private lbMode: GameMode = 'CAMPAIGN';
+  private lbDifficulty: Difficulty = 'COMMANDER';
+  private lbEntries: LeaderboardEntry[] = [];
+  private lbLoading = false;
+  private lbError = '';
+  private lbRequestToken = 0;
 
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
@@ -86,6 +112,13 @@ export class TitleScreenController {
 
   public isActive(): boolean {
     return this.active;
+  }
+
+  public setAuthProfile(profile: AuthProfile | null): void {
+    this.authProfile = profile;
+    if (this.active) {
+      this.renderView();
+    }
   }
 
   public show(opts?: { canResume?: boolean; difficulty?: Difficulty }): void {
@@ -120,6 +153,31 @@ export class TitleScreenController {
       return true;
     }
     return false;
+  }
+
+  private async loadGlobalLeaderboard(): Promise<void> {
+    this.lbRequestToken += 1;
+    const token = this.lbRequestToken;
+    this.lbLoading = true;
+    this.lbError = '';
+    if (this.active && this.view === 'RECORD' && this.recordTab === 'GLOBAL') {
+      this.renderView();
+    }
+
+    const res = await fetchGlobalLeaderboard(this.lbMode, this.lbDifficulty, 25);
+    if (token !== this.lbRequestToken) return;
+
+    this.lbLoading = false;
+    if (res.ok) {
+      this.lbEntries = res.entries;
+      this.lbError = '';
+    } else {
+      this.lbEntries = [];
+      this.lbError = res.error ?? 'Failed to reach Global Leaderboard uplink.';
+    }
+    if (this.active && this.view === 'RECORD' && this.recordTab === 'GLOBAL') {
+      this.renderView();
+    }
   }
 
   private mountShell(): void {
@@ -160,6 +218,12 @@ export class TitleScreenController {
         this.callbacks.onUiClick?.(660);
         this.hide();
         this.callbacks.onResumeOperation?.();
+      } else if (act === 'open-auth') {
+        this.callbacks.onUiClick?.(680);
+        this.callbacks.onOpenAuth();
+      } else if (act === 'sign-out') {
+        this.callbacks.onUiClick?.(520);
+        this.callbacks.onSignOut();
       } else if (act === 'open-skirmish') {
         this.callbacks.onUiClick?.(640);
         this.view = 'SKIRMISH';
@@ -172,6 +236,36 @@ export class TitleScreenController {
         this.callbacks.onUiClick?.(640);
         this.view = 'RECORD';
         this.renderView();
+        if (this.recordTab === 'GLOBAL') {
+          void this.loadGlobalLeaderboard();
+        }
+      } else if (act === 'record-tab' && btn.dataset.tab) {
+        const nextTab = btn.dataset.tab as RecordTab;
+        if (nextTab !== this.recordTab) {
+          this.callbacks.onUiClick?.(640);
+          this.recordTab = nextTab;
+          this.renderView();
+          if (nextTab === 'GLOBAL') {
+            void this.loadGlobalLeaderboard();
+          }
+        }
+      } else if (act === 'lb-mode' && btn.dataset.mode) {
+        const nextMode = btn.dataset.mode as GameMode;
+        if (nextMode !== this.lbMode) {
+          this.callbacks.onUiClick?.(620);
+          this.lbMode = nextMode;
+          void this.loadGlobalLeaderboard();
+        }
+      } else if (act === 'lb-diff' && btn.dataset.diff) {
+        const nextDiff = btn.dataset.diff as Difficulty;
+        if (nextDiff !== this.lbDifficulty) {
+          this.callbacks.onUiClick?.(640);
+          this.lbDifficulty = nextDiff;
+          void this.loadGlobalLeaderboard();
+        }
+      } else if (act === 'lb-refresh') {
+        this.callbacks.onUiClick?.(680);
+        void this.loadGlobalLeaderboard();
       } else if (act === 'back-main') {
         this.callbacks.onUiClick?.(520);
         this.view = 'MAIN';
@@ -209,6 +303,29 @@ export class TitleScreenController {
         `
         : '';
 
+      const uplinkBar = this.authProfile
+        ? `
+          <div class="uplink-bar authenticated">
+            <div class="uplink-identity">
+              <span class="uplink-status-dot online"></span>
+              <span class="uplink-kicker">CALLSIGN:</span>
+              <span class="uplink-callsign">${escapeHtml(this.authProfile.callsign)}</span>
+            </div>
+            <button class="uplink-action-btn danger" data-title-action="sign-out">[ SIGN OUT ]</button>
+          </div>
+        `
+        : `
+          <div class="uplink-bar guest">
+            <div class="uplink-identity">
+              <span class="uplink-status-dot"></span>
+              <span class="uplink-kicker">GUEST MODE &middot; OPTIONAL GLOBAL RANKING</span>
+            </div>
+            <button class="uplink-action-btn" data-title-action="open-auth">
+              [ TERMINAL UPLINK // SIGN IN ]
+            </button>
+          </div>
+        `;
+
       this.contentEl.innerHTML = `
         <div class="title-card">
           <div class="title-status-bar">
@@ -222,6 +339,8 @@ export class TitleScreenController {
             <h1 class="title-heading">EVA TERMINAL RTS</h1>
             <div class="title-subtitle">TACTICAL BUNKER COMMAND // v1.0</div>
           </div>
+
+          ${uplinkBar}
 
           <div class="title-menu-stack">
             ${resumeBtn}
@@ -240,15 +359,15 @@ export class TitleScreenController {
               </button>
               <button class="title-menu-btn secondary" data-title-action="open-record">
                 <span class="menu-btn-label">[ SERVICE RECORD ]</span>
-                <span class="menu-btn-meta">${rec.campaignsWon} CAMPAIGNS &middot; ${rec.skirmishesWon} SKIRMISHES</span>
+                <span class="menu-btn-meta">${rec.campaignsWon} CAMPAIGNS &middot; GLOBAL LEADERBOARD</span>
               </button>
             </div>
           </div>
 
           <div class="title-footer-strip">
             <span>GRID: OPERATIONAL</span>
+            <span>UPLINK: ${isSupabaseConfigured ? 'SUPABASE CONNECTED' : 'LOCAL ONLY'}</span>
             <span>AUDIO: PROCEDURAL WEB SYNTH</span>
-            <span>TELEMETRY: LOCAL ARCHIVE READY</span>
           </div>
         </div>
       `;
@@ -378,7 +497,12 @@ export class TitleScreenController {
       return;
     }
 
-    // SERVICE RECORD
+    // SERVICE RECORD (LOCAL ARCHIVE + GLOBAL LEADERBOARD)
+    this.renderServiceRecordView();
+  }
+
+  private renderServiceRecordView(): void {
+    if (!this.contentEl) return;
     const rec = loadServiceRecord();
     const bestTimeStr = rec.bestCampaignTime !== null ? formatTickTime(rec.bestCampaignTime) : '--:--';
     const updatedStr = rec.lastUpdatedIso
@@ -389,52 +513,148 @@ export class TitleScreenController {
         })
       : 'NO OPERATIONS LOGGED';
 
+    const localBody = `
+      <div class="record-stat-grid">
+        <div class="record-stat-tile highlight">
+          <span class="record-stat-label">CAMPAIGNS WON</span>
+          <span class="record-stat-value">${rec.campaignsWon}</span>
+          <span class="record-stat-sub">FULL 3-MISSION RUNS</span>
+        </div>
+        <div class="record-stat-tile highlight">
+          <span class="record-stat-label">BEST CAMPAIGN TIME</span>
+          <span class="record-stat-value">${bestTimeStr}</span>
+          <span class="record-stat-sub">FASTEST CITADEL CLEAR</span>
+        </div>
+        <div class="record-stat-tile">
+          <span class="record-stat-label">HOSTILES DESTROYED</span>
+          <span class="record-stat-value">${rec.totalHostilesDestroyed.toLocaleString()}</span>
+          <span class="record-stat-sub">CONFIRMED KILLS</span>
+        </div>
+        <div class="record-stat-tile">
+          <span class="record-stat-label">SKIRMISHES WON</span>
+          <span class="record-stat-value">${rec.skirmishesWon}</span>
+          <span class="record-stat-sub">SINGLE-THEATER WINS</span>
+        </div>
+        <div class="record-stat-tile">
+          <span class="record-stat-label">OPERATIONS CLEARED</span>
+          <span class="record-stat-value">${rec.missionsWon}</span>
+          <span class="record-stat-sub">TOTAL VICTORIES</span>
+        </div>
+        <div class="record-stat-tile">
+          <span class="record-stat-label">SQUADS TRAINED</span>
+          <span class="record-stat-value">${rec.totalSquadsTrained.toLocaleString()}</span>
+          <span class="record-stat-sub">AIRSTRIKES: ${rec.totalAirstrikesCalled} &middot; ION: ${rec.totalIonCannonsFired}</span>
+        </div>
+      </div>
+    `;
+
+    let globalTableHtml = '';
+    if (this.lbLoading) {
+      globalTableHtml = `<div class="lb-state-box">QUERYING GLOBAL COMMAND LEDGER...</div>`;
+    } else if (this.lbError) {
+      globalTableHtml = `<div class="lb-state-box error">${escapeHtml(this.lbError)}</div>`;
+    } else if (this.lbEntries.length === 0) {
+      globalTableHtml = `
+        <div class="lb-state-box">
+          NO SCORES LOGGED YET FOR <strong>${this.lbMode}</strong> // <strong>${this.lbDifficulty}</strong>.
+          <br />WIN AN OPERATION AND POST THE FIRST RECORD!
+        </div>
+      `;
+    } else {
+      const rows = this.lbEntries
+        .map((row, idx) => {
+          const isMe = this.authProfile?.userId === row.user_id;
+          const mapShort = row.map_name.replace(/^OPERATION:\s*/i, '');
+          return `
+            <tr class="${isMe ? 'lb-own-row' : ''}">
+              <td class="lb-rank">#${idx + 1}</td>
+              <td class="lb-callsign">${escapeHtml(row.callsign)}${isMe ? ' <span class="lb-you">YOU</span>' : ''}</td>
+              <td class="lb-map">${escapeHtml(mapShort)}</td>
+              <td class="lb-time">${formatTickTime(row.clear_time_seconds)}</td>
+              <td class="lb-kills">${row.hostiles_destroyed.toLocaleString()}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      globalTableHtml = `
+        <div class="lb-table-wrap">
+          <table class="lb-table">
+            <thead>
+              <tr>
+                <th>RANK</th>
+                <th>CALLSIGN</th>
+                <th>THEATER</th>
+                <th>CLEAR TIME</th>
+                <th>HOSTILES</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    const globalBody = `
+      <div class="lb-filters">
+        <div class="lb-filter-group">
+          <span class="lb-filter-label">MODE:</span>
+          <button class="lb-filter-btn ${this.lbMode === 'CAMPAIGN' ? 'active' : ''}" data-title-action="lb-mode" data-mode="CAMPAIGN">CAMPAIGN</button>
+          <button class="lb-filter-btn ${this.lbMode === 'SKIRMISH' ? 'active' : ''}" data-title-action="lb-mode" data-mode="SKIRMISH">SKIRMISH</button>
+        </div>
+        <div class="lb-filter-group">
+          <span class="lb-filter-label">THREAT:</span>
+          ${DIFFICULTY_ORDER.map(
+            (d) =>
+              `<button class="lb-filter-btn ${this.lbDifficulty === d ? `active-${d}` : ''}" data-title-action="lb-diff" data-diff="${d}">${d}</button>`
+          ).join('')}
+        </div>
+        <button class="lb-refresh-btn" data-title-action="lb-refresh" title="Refresh global scores">[ REFRESH ]</button>
+      </div>
+      ${globalTableHtml}
+    `;
+
     this.contentEl.innerHTML = `
       <div class="title-modal-card record-card">
         <div class="title-modal-header">
           <div>
-            <div class="title-kicker">COMMANDER ARCHIVE // LOCAL PERSISTENT TELEMETRY</div>
+            <div class="title-kicker">COMMANDER ARCHIVE // LOCAL &amp; GLOBAL TELEMETRY</div>
             <h2 class="title-modal-heading">SERVICE RECORD</h2>
           </div>
           <button class="title-back-btn" data-title-action="back-main">[ &lt; BACK ]</button>
         </div>
 
-        <div class="record-stat-grid">
-          <div class="record-stat-tile highlight">
-            <span class="record-stat-label">CAMPAIGNS WON</span>
-            <span class="record-stat-value">${rec.campaignsWon}</span>
-            <span class="record-stat-sub">FULL 3-MISSION RUNS</span>
-          </div>
-          <div class="record-stat-tile highlight">
-            <span class="record-stat-label">BEST CAMPAIGN TIME</span>
-            <span class="record-stat-value">${bestTimeStr}</span>
-            <span class="record-stat-sub">FASTEST CITADEL CLEAR</span>
-          </div>
-          <div class="record-stat-tile">
-            <span class="record-stat-label">HOSTILES DESTROYED</span>
-            <span class="record-stat-value">${rec.totalHostilesDestroyed.toLocaleString()}</span>
-            <span class="record-stat-sub">CONFIRMED KILLS</span>
-          </div>
-          <div class="record-stat-tile">
-            <span class="record-stat-label">SKIRMISHES WON</span>
-            <span class="record-stat-value">${rec.skirmishesWon}</span>
-            <span class="record-stat-sub">SINGLE-THEATER WINS</span>
-          </div>
-          <div class="record-stat-tile">
-            <span class="record-stat-label">OPERATIONS CLEARED</span>
-            <span class="record-stat-value">${rec.missionsWon}</span>
-            <span class="record-stat-sub">TOTAL VICTORIES</span>
-          </div>
-          <div class="record-stat-tile">
-            <span class="record-stat-label">SQUADS TRAINED</span>
-            <span class="record-stat-value">${rec.totalSquadsTrained.toLocaleString()}</span>
-            <span class="record-stat-sub">AIRSTRIKES: ${rec.totalAirstrikesCalled} &middot; ION: ${rec.totalIonCannonsFired}</span>
-          </div>
+        <div class="record-tabs" role="tablist">
+          <button
+            class="record-tab-btn ${this.recordTab === 'LOCAL' ? 'active' : ''}"
+            data-title-action="record-tab"
+            data-tab="LOCAL"
+          >LOCAL ARCHIVE</button>
+          <button
+            class="record-tab-btn ${this.recordTab === 'GLOBAL' ? 'active' : ''}"
+            data-title-action="record-tab"
+            data-tab="GLOBAL"
+          >GLOBAL LEADERBOARD</button>
         </div>
 
+        ${this.recordTab === 'LOCAL' ? localBody : globalBody}
+
         <div class="record-footer">
-          <span>LAST ENTRY: ${updatedStr}</span>
-          <button class="outcome-restart-btn" data-title-action="back-main">[ RETURN TO MENU ]</button>
+          <span>${
+            this.recordTab === 'LOCAL'
+              ? `LAST ENTRY: ${updatedStr}`
+              : this.authProfile
+                ? `SIGNED IN AS ${escapeHtml(this.authProfile.callsign)}`
+                : 'GUEST MODE — SIGN IN TO POST SCORES'
+          }</span>
+          <div class="record-footer-btns">
+            ${
+              this.recordTab === 'GLOBAL' && !this.authProfile
+                ? '<button class="outcome-secondary-btn" data-title-action="open-auth">[ SIGN IN ]</button>'
+                : ''
+            }
+            <button class="outcome-restart-btn" data-title-action="back-main">[ RETURN TO MENU ]</button>
+          </div>
         </div>
       </div>
     `;
@@ -464,11 +684,11 @@ export class TitleScreenController {
     ctx.lineWidth = 1;
     const step = 44;
     ctx.beginPath();
-    for (let x = (cx % step); x < w; x += step) {
+    for (let x = cx % step; x < w; x += step) {
       ctx.moveTo(x, 0);
       ctx.lineTo(x, h);
     }
-    for (let y = (cy % step); y < h; y += step) {
+    for (let y = cy % step; y < h; y += step) {
       ctx.moveTo(0, y);
       ctx.lineTo(w, y);
     }
@@ -518,7 +738,7 @@ export class TitleScreenController {
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // Radar contact blips that brighten as the sweep passes over them
+    // Radar contact blips
     ctx.font = '10px monospace';
     for (const blip of RADAR_BLIPS) {
       let diff = (this.radarAngle - blip.angle) % (Math.PI * 2);

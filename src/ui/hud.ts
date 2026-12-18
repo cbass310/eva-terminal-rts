@@ -185,8 +185,8 @@ export class BunkerHud {
     });
   }
 
-  public render(state: GameState, isMuted: boolean): void {
-    this.renderTopBar(state, isMuted);
+  public render(state: GameState, isMuted: boolean, callsign?: string | null): void {
+    this.renderTopBar(state, isMuted, callsign ?? null);
     this.renderSectorControls(state);
     this.renderCriticalAlert(state);
     this.renderCommsFeed(state);
@@ -196,7 +196,7 @@ export class BunkerHud {
     this.renderEvaCards(state);
   }
 
-  private renderTopBar(state: GameState, isMuted: boolean): void {
+  private renderTopBar(state: GameState, isMuted: boolean, callsign: string | null): void {
     const powerPct =
       state.powerCapacity > 0
         ? Math.min(100, Math.round((state.powerUsed / state.powerCapacity) * 100))
@@ -216,12 +216,17 @@ export class BunkerHud {
       `
     ).join('');
 
+    const callsignBadge = callsign
+      ? `<span class="hud-callsign-badge" title="Signed in to Terminal Uplink as ${escapeHtml(callsign)}">${escapeHtml(callsign)}</span>`
+      : '';
+
     this.topBar.innerHTML = `
       <div class="top-group">
         <div class="brand-tag">
           <span class="brand-dot"></span>
           <span>EVA RTS</span>
         </div>
+        ${callsignBadge}
         <div class="mission-badge" title="${escapeHtml(state.campaign.missionName)}">
           <span class="mission-num">${modeTag}</span>
           <span class="mission-op">${escapeHtml(opShort)}</span>
