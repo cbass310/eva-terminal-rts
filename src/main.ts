@@ -10,6 +10,7 @@ import {
   cancelTargetingPower,
   cancelUnit,
   createInitialState,
+  createSkirmishState,
   deploySquads,
   draftPerkAndAdvanceMission,
   drainTransmissions,
@@ -29,17 +30,21 @@ import {
   togglePause,
   triggerSupportPower,
 } from './sim/engine';
-import type { GameState, SquadStance } from './sim/types';
+import type { Difficulty, GameState, MissionIndex, SquadStance } from './sim/types';
 import { BriefingController } from './ui/briefing';
 import { CampaignModalController } from './ui/campaignModal';
 import { CutscenePlayer } from './ui/cutscenePlayer';
 import { BunkerHud } from './ui/hud';
+import { recordMissionVictory } from './ui/storage';
+import { TitleScreenController } from './ui/titleScreen';
 
 const STANCE_CYCLE: SquadStance[] = ['ENGAGE', 'HOLD', 'RETREAT'];
 
 function bootstrap(): void {
   let state: GameState = createInitialState();
+  let hasActiveSession = false;
   let victoryCutscenePlayed = false;
+  let victoryRecorded = false;
   const audio = new TacticalAudio();
 
   const unlockAudioOnce = () => {
@@ -54,7 +59,8 @@ function bootstrap(): void {
   const briefingEl = document.getElementById('briefing-box');
   const modalEl = document.getElementById('outcome-modal');
   const cutsceneEl = document.getElementById('cutscene-overlay');
-  if (!canvasEl || !skirmishEl || !holoEl || !briefingEl || !modalEl || !cutsceneEl) {
+  const titleEl = document.getElementById('title-screen');
+  if (!canvasEl || !skirmishEl || !holoEl || !briefingEl || !modalEl || !cutsceneEl || !titleEl) {
     throw new Error('Required application mount containers not found.');
   }
 
@@ -93,7 +99,9 @@ function bootstrap(): void {
 
   const launchFreshCampaign = () => {
     state = resetMatch(state.difficulty);
+    hasActiveSession = true;
     victoryCutscenePlayed = false;
+    victoryRecorded = false;
     briefing.reset();
     campaignModal.reset();
     holo.setBlueprint(state.hoveredBlueprint);
@@ -102,11 +110,58 @@ function bootstrap(): void {
     void cutscene.play('mission1');
   };
 
+  const launchQuickSkirmish = (missionIndex: MissionIndex, difficulty: Difficulty) => {
+    state = createSkirmishState(missionIndex, difficulty);
+    hasActiveSession = true;
+    victoryCutscenePlayed = false;
+    victoryRecorded = false;
+    cutscene.cancel();
+    briefing.reset();
+    campaignModal.reset();
+    holo.setBlueprint(state.hoveredBlueprint);
+    processEvents();
+    markDirty();
+  };
+
+  const openMainMenu = () => {
+    if (state.speed > 0) {
+      setSpeed(state, 0);
+    }
+    cutscene.cancel();
+    campaignModal.reset();
+    titleScreen.show({
+      canResume: hasActiveSession && state.outcome === 'ONGOING',
+      difficulty: state.difficulty,
+    });
+    markDirty();
+  };
+
+  const titleScreen = new TitleScreenController(titleEl, {
+    onStartCampaign: () => {
+      audio.unlock();
+      launchFreshCampaign();
+    },
+    onStartSkirmish: (missionIndex, difficulty) => {
+      audio.unlock();
+      launchQuickSkirmish(missionIndex, difficulty);
+    },
+    onResumeOperation: () => {
+      audio.unlock();
+      markDirty();
+    },
+    onUiClick: (freq) => {
+      audio.unlock();
+      audio.playUiClick(freq ?? 640);
+    },
+  });
+
   const campaignModal = new CampaignModalController(modalEl, {
     onSelectPerk: (perkId) => {
       audio.unlock();
       audio.playBuildComplete();
       state = draftPerkAndAdvanceMission(state, perkId);
+      victoryCutscenePlayed = false;
+      victoryRecorded = false;
       briefing.reset();
       campaignModal.reset();
       holo.setBlueprint(state.hoveredBlueprint);
@@ -118,6 +173,8 @@ function bootstrap(): void {
       audio.unlock();
       audio.playUiClick(700);
       state = retryCurrentMission(state);
+      victoryCutscenePlayed = false;
+      victoryRecorded = false;
       briefing.reset();
       campaignModal.reset();
       holo.setBlueprint(state.hoveredBlueprint);
@@ -128,6 +185,11 @@ function bootstrap(): void {
       audio.unlock();
       audio.playUiClick(700);
       launchFreshCampaign();
+    },
+    onReturnToMenu: () => {
+      audio.unlock();
+      audio.playUiClick(580);
+      openMainMenu();
     },
   });
 
@@ -163,7 +225,9 @@ function bootstrap(): void {
       markDirty();
     },
     onRadarSweep: () => {
-      audio.playSonarPing();
+      if (!titleScreen.isActive() && !cutscene.isActive()) {
+        audio.playSonarPing();
+      }
     },
   });
 
@@ -194,7 +258,16 @@ function bootstrap(): void {
     onRestart: () => {
       audio.unlock();
       audio.playUiClick(700);
-      launchFreshCampaign();
+      if (state.mode === 'SKIRMISH') {
+        launchQuickSkirmish(state.campaign.missionIndex, state.difficulty);
+      } else {
+        launchFreshCampaign();
+      }
+    },
+    onOpenMenu: () => {
+      audio.unlock();
+      audio.playUiClick(580);
+      openMainMenu();
     },
     onSelectSector: (sectorId) => {
       audio.unlock();
@@ -285,11 +358,15 @@ function bootstrap(): void {
     },
   });
 
-  // Keyboard hotkeys: Esc (Skip cutscene / cancel target), Space (Pause), 1-9 (Select Sector), Q/W/E (EVA tabs)
+  // Keyboard hotkeys: Esc (Menu back / Skip cutscene / Cancel target), Space (Pause), 1-9 (Select Sector), Q/W/E (EVA tabs)
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
     if (e.key === 'Escape') {
+      if (titleScreen.handleEscape()) {
+        e.preventDefault();
+        return;
+      }
       if (cutscene.skipIfActive()) {
         e.preventDefault();
         return;
@@ -303,7 +380,7 @@ function bootstrap(): void {
       }
     }
 
-    if (cutscene.isActive()) return;
+    if (titleScreen.isActive() || cutscene.isActive()) return;
 
     if (e.code === 'Space') {
       e.preventDefault();
@@ -354,7 +431,9 @@ function bootstrap(): void {
     const dt = Math.min(0.1, (now - lastTime) / 1000);
     lastTime = now;
 
-    if (!cutscene.isActive() && state.speed > 0 && state.outcome === 'ONGOING') {
+    const overlayBlocking = titleScreen.isActive() || cutscene.isActive();
+
+    if (!overlayBlocking && state.speed > 0 && state.outcome === 'ONGOING') {
       simAccumulator += dt * state.speed;
       while (simAccumulator >= 1.0) {
         simAccumulator -= 1.0;
@@ -363,7 +442,16 @@ function bootstrap(): void {
         hudDirty = true;
         if (state.outcome !== 'ONGOING') {
           simAccumulator = 0;
-          if (state.outcome === 'VICTORY' && state.campaign.campaignComplete && !victoryCutscenePlayed) {
+          if (state.outcome === 'VICTORY' && !victoryRecorded) {
+            victoryRecorded = true;
+            recordMissionVictory(state);
+          }
+          if (
+            state.mode === 'CAMPAIGN' &&
+            state.outcome === 'VICTORY' &&
+            state.campaign.campaignComplete &&
+            !victoryCutscenePlayed
+          ) {
             victoryCutscenePlayed = true;
             void cutscene.play('victory');
           }
@@ -372,16 +460,20 @@ function bootstrap(): void {
       }
     }
 
-    const subTickRatio = !cutscene.isActive() && state.speed > 0 ? Math.min(1, simAccumulator) : 0;
-    tactical.render(state, dt, subTickRatio);
-    skirmish.render(state, dt);
-    holo.render(dt, state.lowPower);
-    briefing.update(dt);
-    cutscene.update(dt);
+    if (titleScreen.isActive()) {
+      titleScreen.update(dt);
+    } else {
+      const subTickRatio = !overlayBlocking && state.speed > 0 ? Math.min(1, simAccumulator) : 0;
+      tactical.render(state, dt, subTickRatio);
+      skirmish.render(state, dt);
+      holo.render(dt, state.lowPower);
+      briefing.update(dt);
+      cutscene.update(dt);
+    }
 
     if (hudDirty) {
       hud.render(state, audio.isMuted());
-      campaignModal.render(state, cutscene.isActive());
+      campaignModal.render(state, titleScreen.isActive() || cutscene.isActive());
       hudDirty = false;
     }
 
@@ -390,8 +482,7 @@ function bootstrap(): void {
 
   hud.render(state, audio.isMuted());
   campaignModal.render(state, true);
-  processEvents();
-  void cutscene.play('mission1');
+  titleScreen.show({ canResume: false, difficulty: state.difficulty });
   requestAnimationFrame(frame);
 }
 

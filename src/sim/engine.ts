@@ -26,6 +26,7 @@ import type {
   DefenseType,
   Difficulty,
   EvaTab,
+  GameMode,
   GameSpeed,
   GameState,
   LogCategory,
@@ -419,7 +420,8 @@ export function createInitialState(
   difficulty: Difficulty = DEFAULT_DIFFICULTY,
   missionIndex: MissionIndex = 1,
   activePerks: CampaignPerkId[] = [],
-  carryover?: CampaignCarryover
+  carryover?: CampaignCarryover,
+  mode: GameMode = 'CAMPAIGN'
 ): GameState {
   const mission = MISSIONS[missionIndex];
   const diffCfg = DIFFICULTIES[difficulty];
@@ -457,6 +459,7 @@ export function createInitialState(
   const hqIncome = sectors[mission.playerHqSectorId]?.incomePerTick ?? 65;
 
   const state: GameState = {
+    mode,
     tickCount: 0,
     speed: 0,
     previousSpeed: 1,
@@ -545,7 +548,9 @@ export function createInitialState(
     state,
     'EVA',
     'INFO',
-    `MISSION ${missionIndex}/3 — ${mission.codeName} [${difficulty}]. QUEUE STRUCTURES, THEN PRESS [SPACE] OR 1x TO BEGIN.`,
+    mode === 'SKIRMISH'
+      ? `QUICK SKIRMISH — ${mission.codeName} [${difficulty}]. QUEUE STRUCTURES, THEN PRESS [SPACE] OR 1x TO BEGIN.`
+      : `MISSION ${missionIndex}/3 — ${mission.codeName} [${difficulty}]. QUEUE STRUCTURES, THEN PRESS [SPACE] OR 1x TO BEGIN.`,
     mission.playerHqSectorId
   );
   pushLog(
@@ -564,18 +569,34 @@ export function createInitialState(
 }
 
 export function resetMatch(difficulty: Difficulty = DEFAULT_DIFFICULTY): GameState {
-  return createInitialState(difficulty, 1, []);
+  return createInitialState(difficulty, 1, [], undefined, 'CAMPAIGN');
+}
+
+export function createSkirmishState(
+  missionIndex: MissionIndex,
+  difficulty: Difficulty = DEFAULT_DIFFICULTY
+): GameState {
+  return createInitialState(difficulty, missionIndex, [], undefined, 'SKIRMISH');
 }
 
 export function retryCurrentMission(state: GameState): GameState {
-  return createInitialState(state.difficulty, state.campaign.missionIndex, state.campaign.activePerks, {
-    totalSquadsTrained: state.campaign.totalSquadsTrained,
-    totalHostilesDestroyed: state.campaign.totalHostilesDestroyed,
-    totalTime: state.campaign.totalTime,
-    totalSectorsCaptured: state.campaign.totalSectorsCaptured,
-    totalAirstrikesCalled: state.campaign.totalAirstrikesCalled,
-    totalIonCannonsFired: state.campaign.totalIonCannonsFired,
-  });
+  if (state.mode === 'SKIRMISH') {
+    return createSkirmishState(state.campaign.missionIndex, state.difficulty);
+  }
+  return createInitialState(
+    state.difficulty,
+    state.campaign.missionIndex,
+    state.campaign.activePerks,
+    {
+      totalSquadsTrained: state.campaign.totalSquadsTrained,
+      totalHostilesDestroyed: state.campaign.totalHostilesDestroyed,
+      totalTime: state.campaign.totalTime,
+      totalSectorsCaptured: state.campaign.totalSectorsCaptured,
+      totalAirstrikesCalled: state.campaign.totalAirstrikesCalled,
+      totalIonCannonsFired: state.campaign.totalIonCannonsFired,
+    },
+    'CAMPAIGN'
+  );
 }
 
 export function draftPerkAndAdvanceMission(
@@ -1885,7 +1906,29 @@ function checkWinLoss(state: GameState): void {
     state.campaign.totalAirstrikesCalled += state.stats.airstrikesCalled;
     state.campaign.totalIonCannonsFired += state.stats.ionCannonsFired;
 
-    if (state.campaign.missionIndex < 3) {
+    if (state.mode === 'SKIRMISH') {
+      pushLog(
+        state,
+        'EVA',
+        'SUCCESS',
+        `SKIRMISH VICTORY — HOSTILE HQ ${state.enemyHqSectorId} SECURED.`,
+        state.enemyHqSectorId
+      );
+      state.criticalAlert = {
+        message: `SKIRMISH VICTORY — ${state.enemyHqSectorId} CAPTURED`,
+        sectorId: state.enemyHqSectorId,
+        tick: state.tickCount,
+        severity: 'SUCCESS',
+      };
+      emitTransmission(
+        state,
+        'FRIENDLY',
+        'CMD-ACTUAL',
+        'SKIRMISH COMPLETE',
+        `${state.enemyHqSectorId} neutralized and hostile command grid silenced. Clean execution, Commander.`,
+        { urgent: true, sticky: true }
+      );
+    } else if (state.campaign.missionIndex < 3) {
       state.campaign.pendingDraftPerks = rollDraftPerks(
         state.campaign.activePerks,
         state.enemyAi.rngState ^ (state.tickCount * 2654435761)

@@ -43,6 +43,7 @@ export interface HudActions {
   onSetDifficulty: (difficulty: Difficulty) => void;
   onToggleMute: () => void;
   onRestart: () => void;
+  onOpenMenu: () => void;
   onSelectSector: (sectorId: SectorId) => void;
   onSetSectorStance: (sectorId: SectorId, stance: SquadStance) => void;
   onCycleSquadStance: (squadId: string) => void;
@@ -111,6 +112,7 @@ export class BunkerHud {
         this.actions.onSetDifficulty(btn.dataset.difficulty as Difficulty);
       } else if (act === 'mute') this.actions.onToggleMute();
       else if (act === 'restart') this.actions.onRestart();
+      else if (act === 'menu') this.actions.onOpenMenu();
     });
 
     this.sectorControls.addEventListener('click', (e) => {
@@ -201,6 +203,7 @@ export class BunkerHud {
         : 100;
     const barClass = state.lowPower ? 'crit' : powerPct >= 85 ? 'warn' : '';
     const opShort = state.campaign.missionName.replace(/^OPERATION:\s*/i, '');
+    const modeTag = state.mode === 'SKIRMISH' ? 'SKIRMISH' : `MISSION ${state.campaign.missionIndex}/3`;
 
     const diffButtons = DIFFICULTY_ORDER.map(
       (diff) => `
@@ -220,7 +223,7 @@ export class BunkerHud {
           <span>EVA RTS</span>
         </div>
         <div class="mission-badge" title="${escapeHtml(state.campaign.missionName)}">
-          <span class="mission-num">MISSION ${state.campaign.missionIndex}/3</span>
+          <span class="mission-num">${modeTag}</span>
           <span class="mission-op">${escapeHtml(opShort)}</span>
         </div>
         <div class="telemetry-pill" title="Available credits and net income per tick">
@@ -259,7 +262,8 @@ export class BunkerHud {
           <button class="term-btn ${isMuted ? 'amber-active' : ''}" data-action="mute" title="Toggle procedural Web Audio SFX">
             ${isMuted ? 'MUTE' : 'SFX'}
           </button>
-          <button class="term-btn danger" data-action="restart" title="Restart full 3-mission campaign">RESET</button>
+          <button class="term-btn danger" data-action="restart" title="${state.mode === 'SKIRMISH' ? 'Restart current skirmish' : 'Restart full 3-mission campaign'}">RESET</button>
+          <button class="term-btn" data-action="menu" title="Return to Title Screen / Main Menu">MENU</button>
         </div>
       </div>
     `;

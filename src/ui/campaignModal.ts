@@ -6,6 +6,7 @@ export interface CampaignModalActions {
   onSelectPerk: (perkId: CampaignPerkId) => void;
   onRetryMission: () => void;
   onRestartCampaign: () => void;
+  onReturnToMenu: () => void;
 }
 
 function escapeHtml(str: string): string {
@@ -35,6 +36,8 @@ export class CampaignModalController {
         this.actions.onRetryMission();
       } else if (act === 'restart-campaign') {
         this.actions.onRestartCampaign();
+      } else if (act === 'menu') {
+        this.actions.onReturnToMenu();
       }
     });
   }
@@ -45,9 +48,9 @@ export class CampaignModalController {
     this.root.innerHTML = '';
   }
 
-  public render(state: GameState, cutsceneActive: boolean): void {
-    // Keep modal hidden while a fullscreen cutscene is playing
-    if (state.outcome === 'ONGOING' || cutsceneActive) {
+  public render(state: GameState, overlayActive: boolean): void {
+    // Keep modal hidden while a fullscreen cutscene or title screen is active
+    if (state.outcome === 'ONGOING' || overlayActive) {
       if (this.renderedKey !== 'HIDDEN') {
         this.renderedKey = 'HIDDEN';
         this.root.classList.add('hidden');
@@ -56,13 +59,45 @@ export class CampaignModalController {
       return;
     }
 
-    const key = `${state.outcome}:${state.campaign.missionIndex}:${state.campaign.campaignComplete}:${state.campaign.pendingDraftPerks.join(',')}`;
+    const key = `${state.mode}:${state.outcome}:${state.campaign.missionIndex}:${state.campaign.campaignComplete}:${state.campaign.pendingDraftPerks.join(',')}`;
     if (key === this.renderedKey) return;
     this.renderedKey = key;
 
     this.root.classList.remove('hidden');
 
-    // 1. Victory on Mission 1 or 2 -> Command Upgrade Draft Modal
+    // 0. Quick Skirmish Victory
+    if (state.mode === 'SKIRMISH' && state.outcome === 'VICTORY') {
+      this.root.innerHTML = `
+        <div class="outcome-box">
+          <div class="outcome-kicker">QUICK SKIRMISH ACCOMPLISHED &mdash; ${state.difficulty}</div>
+          <div class="outcome-title">SKIRMISH VICTORY</div>
+          <div class="outcome-sub">
+            Hostile Command HQ at ${state.enemyHqSectorId} secured on
+            <span style="color:var(--amber)">${escapeHtml(state.campaign.missionName)}</span>.
+            Service Record updated.
+          </div>
+          <div class="outcome-stats">
+            <div class="stat-pair"><span class="stat-k">MISSION TIME</span><span class="stat-v">${formatTickTime(state.tickCount)}</span></div>
+            <div class="stat-pair"><span class="stat-k">HOSTILES DESTROYED</span><span class="stat-v">${state.stats.enemyUnitsDestroyed}</span></div>
+            <div class="stat-pair"><span class="stat-k">SQUADS TRAINED</span><span class="stat-v">${state.stats.playerUnitsBuilt}</span></div>
+            <div class="stat-pair"><span class="stat-k">SECTORS CAPTURED</span><span class="stat-v">${state.stats.sectorsCaptured}</span></div>
+            <div class="stat-pair"><span class="stat-k">AIRSTRIKES CALLED</span><span class="stat-v">${state.stats.airstrikesCalled}</span></div>
+            <div class="stat-pair"><span class="stat-k">ION CANNONS FIRED</span><span class="stat-v">${state.stats.ionCannonsFired}</span></div>
+          </div>
+          <div class="outcome-actions-row">
+            <button class="outcome-restart-btn" data-modal-action="retry">
+              PLAY SKIRMISH AGAIN
+            </button>
+            <button class="outcome-secondary-btn" data-modal-action="menu">
+              MAIN MENU
+            </button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    // 1. Campaign Victory on Mission 1 or 2 -> Command Upgrade Draft Modal
     if (state.outcome === 'VICTORY' && !state.campaign.campaignComplete) {
       const nextIndex = Math.min(3, state.campaign.missionIndex + 1) as MissionIndex;
       const nextMission = MISSIONS[nextIndex];
@@ -117,7 +152,7 @@ export class CampaignModalController {
           <div class="outcome-kicker">ALL 3 OPERATIONS COMPLETE &mdash; ${state.difficulty}</div>
           <div class="outcome-title">THEATER CAMPAIGN VICTORY</div>
           <div class="outcome-sub">
-            Enemy Citadel SEC-09 has fallen. All hostile command networks across the theater are permanently offline.
+            Enemy Citadel SEC-09 has fallen. All hostile command networks across the theater are permanently offline. Service Record updated.
           </div>
           <div class="outcome-stats">
             <div class="stat-pair"><span class="stat-k">TOTAL RUN TIME</span><span class="stat-v">${formatTickTime(state.campaign.totalTime)}</span></div>
@@ -131,21 +166,35 @@ export class CampaignModalController {
             <span class="stat-k">COMMAND UPGRADES:</span>
             <div class="perk-chip-row">${perkChips}</div>
           </div>
-          <button class="outcome-restart-btn" data-modal-action="restart-campaign">
-            LAUNCH NEW THEATER CAMPAIGN
-          </button>
+          <div class="outcome-actions-row">
+            <button class="outcome-restart-btn" data-modal-action="restart-campaign">
+              LAUNCH NEW CAMPAIGN
+            </button>
+            <button class="outcome-secondary-btn" data-modal-action="menu">
+              MAIN MENU
+            </button>
+          </div>
         </div>
       `;
       return;
     }
 
-    // 3. Defeat Modal (Retry Current Mission or Restart Full Campaign)
+    // 3. Defeat Modal (Skirmish or Campaign)
+    const isSkirmish = state.mode === 'SKIRMISH';
     this.root.innerHTML = `
       <div class="outcome-box defeat">
-        <div class="outcome-kicker">MISSION ${state.campaign.missionIndex}/3 FAILED &mdash; ${escapeHtml(state.campaign.missionName)}</div>
+        <div class="outcome-kicker">${
+          isSkirmish
+            ? `SKIRMISH FAILED &mdash; ${escapeHtml(state.campaign.missionName)}`
+            : `MISSION ${state.campaign.missionIndex}/3 FAILED &mdash; ${escapeHtml(state.campaign.missionName)}`
+        }</div>
         <div class="outcome-title">COMMAND HQ LOST // DEFEAT</div>
         <div class="outcome-sub">
-          Hostile forces have overrun ${state.playerHqSectorId}. Re-establish uplink to retry this operation with your active Command Upgrades, or reset the full campaign.
+          ${
+            isSkirmish
+              ? `Hostile forces have overrun ${state.playerHqSectorId}. Redeploy to try again or return to the main command menu.`
+              : `Hostile forces have overrun ${state.playerHqSectorId}. Re-establish uplink to retry this operation with your active Command Upgrades, or return to menu.`
+          }
         </div>
         <div class="outcome-stats">
           <div class="stat-pair"><span class="stat-k">MISSION TIME</span><span class="stat-v">${formatTickTime(state.tickCount)}</span></div>
@@ -155,10 +204,15 @@ export class CampaignModalController {
         </div>
         <div class="outcome-actions-row">
           <button class="outcome-restart-btn" data-modal-action="retry">
-            RETRY MISSION ${state.campaign.missionIndex}/3
+            ${isSkirmish ? 'RETRY SKIRMISH' : `RETRY MISSION ${state.campaign.missionIndex}/3`}
           </button>
-          <button class="outcome-secondary-btn" data-modal-action="restart-campaign">
-            RESTART CAMPAIGN (M1)
+          ${
+            isSkirmish
+              ? ''
+              : '<button class="outcome-secondary-btn" data-modal-action="restart-campaign">RESTART (M1)</button>'
+          }
+          <button class="outcome-secondary-btn" data-modal-action="menu">
+            MAIN MENU
           </button>
         </div>
       </div>

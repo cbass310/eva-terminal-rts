@@ -312,7 +312,10 @@ export interface CampaignState {
   campaignComplete: boolean;
 }
 
+export type GameMode = 'CAMPAIGN' | 'SKIRMISH';
+
 export interface GameState {
+  mode: GameMode;
   tickCount: number;
   speed: GameSpeed;
   previousSpeed: 1 | 2;

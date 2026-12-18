@@ -198,6 +198,14 @@ export class CutscenePlayer {
     return true;
   }
 
+  public cancel(): void {
+    this.playToken += 1;
+    this.stopAudio();
+    this.activeScript = null;
+    this.root.classList.add('hidden');
+    this.root.innerHTML = '';
+  }
+
   public async play(sceneId: CutsceneId): Promise<void> {
     this.stopAudio();
     this.playToken += 1;
@@ -324,7 +332,7 @@ export class CutscenePlayer {
             </div>
             <div class="cutscene-text" data-role="text"></div>
             <div class="cutscene-actions">
-              <span class="cutscene-hint">PRESS [ESC] TO SKIP &middot; DROP AI MEDIA IN public/assets/briefings/</span>
+              <span class="cutscene-hint">PRESS [ESC] TO SKIP BRIEFING</span>
               <button class="outcome-restart-btn cutscene-cta" data-cutscene-action="next"></button>
             </div>
           </div>
